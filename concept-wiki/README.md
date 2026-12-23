@@ -24,6 +24,20 @@ Highlighting and hover cards need the fullscreen terminal view. Answers, summari
 
 **Notes session** (optional): the name of another Claude Code session that files your finished notes. When it is set, **Docs** on a concept can send a draft there after you check it. When it is empty, drafts are only saved to `.agent-summaries/`.
 
+Set it in Claude Code, with the session's name exactly as it is listed:
+
+```
+/plugin configure concept-wiki@victorwk93812-mods
+```
+
+Or from a shell, with your session's name in place of `My notes`:
+
+```
+echo '{"notesSession":"My notes"}' | claude plugin configure concept-wiki@victorwk93812-mods --values-stdin
+```
+
+Restart Claude Code afterwards. The **Docs** view then shows a **Send to** button once a draft is ready.
+
 ## Your data
 
 `.concepts/` holds your questions and the answers, and is ignored by git at first. Delete `.concepts/.gitignore` to commit it, after checking it for anything private.
