@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Concept map</title>
+<style nonce="__NONCE__">
+  :root { color-scheme: light dark; --bg: #f6f7f5; --ink: #1d2b2a; --soft: #60706d; --line: #b9c5c1; --node: #2f7d74; --unclear: #c06a1b; --due: #4b5fc4; --card: #fff; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #14191a; --ink: #e4ebe8; --soft: #93a39f; --line: #3b4947; --node: #59b3a7; --unclear: #e59a52; --due: #93a3f5; --card: #1e2627; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; overflow: hidden; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, sans-serif; }
+  svg { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+  svg.is-moving { cursor: grabbing; }
+  .edge { stroke: var(--line); stroke-width: 1.5; }
+  .edge.is-related { stroke-dasharray: 4 5; }
+  .node { cursor: pointer; }
+  .node circle { fill: var(--node); }
+  .node.is-unclear circle { fill: var(--unclear); }
+  .node.is-due circle { stroke: var(--due); stroke-width: 4; }
+  .node text { fill: var(--ink); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; font-size: 14px; }
+  .node:focus-visible { outline: none; }
+  .node:focus-visible circle { stroke: var(--ink); stroke-width: 3; }
+  .node.is-faded, .edge.is-faded { opacity: .18; }
+  header { position: fixed; top: 12px; left: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; pointer-events: none; }
+  header > * { pointer-events: auto; }
+  input { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; width: min(260px, 100%); }
+  .key { color: var(--soft); font-size: 13px; }
+  .key i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 10px; background: var(--node); }
+  .key i.unclear { background: var(--unclear); }
+  .key i.due { background: none; border: 3px solid var(--due); }
+  #card { position: fixed; max-width: 320px; padding: 12px 14px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; pointer-events: none; overflow-wrap: anywhere; }
+  #card strong { display: block; }
+  #card p { margin: 6px 0 0; }
+  #card .soft { color: var(--soft); font-size: 13px; }
+  #said { position: fixed; bottom: 14px; left: 14px; color: var(--soft); }
+</style>
+<header>
+  <input id="find" type="search" placeholder="Find a concept" aria-label="Find a concept">
+  <div class="key"><i></i>concept<i class="unclear"></i>still unclear<i class="due"></i>due for review</div>
+</header>
+<svg id="map" role="group" aria-label="Concept map"><g id="world"><g id="edges"></g><g id="nodes"></g></g></svg>
+<div id="card" hidden></div>
+<div id="said" role="status"></div>
+<script nonce="__NONCE__">
+const token = new URLSearchParams(location.search).get('t')
+const SVG = 'http://www.w3.org/2000/svg'
+const $ = id => document.getElementById(id)
+const svg = $('map'), world = $('world'), card = $('card')
+const headers = { 'x-concepts-token': token }
+let nodes = new Map(), edges = [], view = { x: innerWidth / 2, y: innerHeight / 2, k: 1 }, heat = 0, last = ''
+
+const make = (tag, parent, name) => {
+  const el = document.createElementNS(SVG, tag)
+  if (name) el.setAttribute('class', name)
+  parent.append(el)
+  return el
+}
+
+async function load() {
+  let raw
+  try {
+    const reply = await fetch('/data', { headers })
+    if (!reply.ok) throw new Error()
+    raw = await reply.text()
+    $('said').textContent = ''
+  } catch {
+    $('said').textContent = 'Lost the session. Run /concepts map again for a new link.'
+    return
+  }
+  if (raw === last) return
+  last = raw
+  const found = Object.values(JSON.parse(raw).nodes)
+  const kept = new Map()
+  found.forEach((data, i) => {
+    const old = nodes.get(data.id), near = nodes.get(data.parent)
+    const turn = i * 2.4, far = 40 + 22 * Math.sqrt(i)
+    kept.set(data.id, {
+      data, vx: 0, vy: 0,
+      x: old?.x ?? (near?.x ?? 0) + Math.cos(turn) * far,
+      y: old?.y ?? (near?.y ?? 0) + Math.sin(turn) * far,
+    })
+  })
+  nodes = kept
+  $('edges').replaceChildren()
+  $('nodes').replaceChildren()
+  edges = []
+  const pairs = new Set()
+  const join = (a, b, isRelated) => {
+    const pair = [a, b].sort().join('\n')
+    if (a === b || !nodes.has(a) || !nodes.has(b) || pairs.has(pair)) return
+    pairs.add(pair)
+    edges.push({ a: nodes.get(a), b: nodes.get(b), isRelated, el: make('line', $('edges'), `edge${isRelated ? ' is-related' : ''}`) })
+  }
+  for (const { data } of nodes.values()) if (data.parent) join(data.parent, data.id, false)
+  for (const { data } of nodes.values()) for (const id of data.related ?? []) join(data.id, id, true)
+  for (const node of nodes.values()) drawNode(node)
+  if (!found.length) $('said').textContent = 'No concepts yet. Ask about one in your session and it appears here.'
+  heat = 1
+  search()
+  requestAnimationFrame(step)
+}
+
+function drawNode(node) {
+  const { data } = node
+  const isDue = data.review && data.review.due <= Date.now() && data.summary
+  const g = make('g', $('nodes'), `node${data.isUnclear || data.open?.length ? ' is-unclear' : ''}${isDue ? ' is-due' : ''}`)
+  g.setAttribute('tabindex', '0')
+  g.setAttribute('role', 'button')
+  g.setAttribute('aria-label', data.title)
+  const r = 8 + Math.min(10, (data.questions || 0) * 1.5)
+  make('circle', g).setAttribute('r', r)
+  const label = make('text', g)
+  label.setAttribute('x', r + 6)
+  label.setAttribute('y', 5)
+  label.textContent = data.title
+  node.el = g
+  g.addEventListener('pointerenter', () => show(node))
+  g.addEventListener('pointerleave', () => { card.hidden = true })
+  g.addEventListener('focus', () => show(node))
+  g.addEventListener('blur', () => { card.hidden = true })
+  g.addEventListener('keydown', e => { if (e.key === 'Enter') open(node) })
+}
+
+function show({ data, el }) {
+  const add = (tag, text, name) => {
+    const one = document.createElement(tag)
+    one.textContent = text
+    if (name) one.className = name
+    card.append(one)
+  }
+  card.replaceChildren()
+  add('strong', data.title)
+  add('p', data.summary || 'No summary yet.')
+  if (data.lastQuestion) add('p', `Last asked: ${data.lastQuestion}`, 'soft')
+  if (data.open?.length) add('p', `Unclear: ${data.open.join('; ')}`, 'soft')
+  add('p', `${data.questions} question${data.questions === 1 ? '' : 's'}, opened ${new Date(data.visited).toLocaleDateString()}`, 'soft')
+  card.hidden = false
+  const at = el.getBoundingClientRect(), box = card.getBoundingClientRect()
+  card.style.left = `${Math.max(8, Math.min(at.left, innerWidth - box.width - 8))}px`
+  card.style.top = `${at.bottom + box.height + 10 < innerHeight ? at.bottom + 8 : Math.max(8, at.top - box.height - 8)}px`
+}
+
+async function open({ data }) {
+  const reply = await fetch(`/open?id=${encodeURIComponent(data.id)}`, { method: 'POST', headers }).catch(() => null)
+  $('said').textContent = reply?.ok ? `Opened "${data.title}" in your terminal.` : 'Could not reach the session.'
+}
+
+let held = null
+function step() {
+  const all = [...nodes.values()]
+  for (let i = 0; i < all.length; i++) {
+    const a = all[i]
+    for (let j = i + 1; j < all.length; j++) {
+      const b = all[j]
+      const dx = a.x - b.x || .1, dy = a.y - b.y || .1
+      const push = Math.min(6, 5200 / (dx * dx + dy * dy)) * heat
+      const d = Math.hypot(dx, dy)
+      a.vx += dx / d * push; a.vy += dy / d * push
+      b.vx -= dx / d * push; b.vy -= dy / d * push
+    }
+    a.vx -= a.x * .003 * heat; a.vy -= a.y * .004 * heat
+  }
+  for (const { a, b, isRelated } of edges) {
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1
+    const pull = (d - 120) * (isRelated ? .004 : .03) * heat
+    a.vx += dx / d * pull; a.vy += dy / d * pull
+    b.vx -= dx / d * pull; b.vy -= dy / d * pull
+  }
+  for (const n of all) {
+    if (n !== held?.node) { n.x += n.vx; n.y += n.vy }
+    n.vx *= .82; n.vy *= .82
+  }
+  draw()
+  heat *= .985
+  if (heat > .02) requestAnimationFrame(step)
+}
+
+function draw() {
+  world.setAttribute('transform', `translate(${view.x} ${view.y}) scale(${view.k})`)
+  for (const n of nodes.values()) n.el.setAttribute('transform', `translate(${n.x} ${n.y})`)
+  for (const { a, b, el } of edges) {
+    el.setAttribute('x1', a.x); el.setAttribute('y1', a.y)
+    el.setAttribute('x2', b.x); el.setAttribute('y2', b.y)
+  }
+}
+
+svg.addEventListener('pointerdown', e => {
+  const node = [...nodes.values()].find(n => n.el.contains(e.target))
+  held = { node, x: e.clientX, y: e.clientY, moved: 0 }
+  svg.setPointerCapture(e.pointerId)
+  svg.classList.add('is-moving')
+})
+svg.addEventListener('pointermove', e => {
+  if (!held) return
+  const dx = e.clientX - held.x, dy = e.clientY - held.y
+  held.x = e.clientX; held.y = e.clientY; held.moved += Math.hypot(dx, dy)
+  if (held.node) {
+    held.node.x += dx / view.k; held.node.y += dy / view.k
+    const cold = heat <= .02
+    heat = Math.max(heat, .3)
+    if (cold) requestAnimationFrame(step)
+  } else { view.x += dx; view.y += dy; draw() }
+})
+const drop = isClick => {
+  if (isClick && held?.node && held.moved < 5) open(held.node)
+  held = null
+  svg.classList.remove('is-moving')
+}
+svg.addEventListener('pointerup', () => drop(true))
+svg.addEventListener('pointercancel', () => drop(false))
+svg.addEventListener('wheel', e => {
+  e.preventDefault()
+  const k = Math.max(.2, Math.min(4, view.k * Math.exp(-e.deltaY * .0015)))
+  view.x = e.clientX - (e.clientX - view.x) * k / view.k
+  view.y = e.clientY - (e.clientY - view.y) * k / view.k
+  view.k = k
+  draw()
+}, { passive: false })
+
+function search() {
+  const want = $('find').value.trim().toLowerCase()
+  const isHit = n => !want || [n.data.title, ...(n.data.aliases ?? [])].some(t => t.toLowerCase().includes(want))
+  for (const n of nodes.values()) n.el.classList.toggle('is-faded', !isHit(n))
+  for (const { a, b, el } of edges) el.classList.toggle('is-faded', !isHit(a) || !isHit(b))
+}
+$('find').addEventListener('input', search)
+
+load()
+setInterval(load, 4000)
+</script>
+</html>

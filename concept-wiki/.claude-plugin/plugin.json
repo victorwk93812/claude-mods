@@ -1,0 +1,18 @@
+{
+  "name": "concept-wiki",
+  "version": "0.1.0",
+  "description": "A concept graph beside the session: ask about a term in its own window, follow links, hover for a recap, review later",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "victorwk93812"
+  },
+  "license": "MIT",
+  "userConfig": {
+    "notesSession": {
+      "type": "string",
+      "title": "Notes session",
+      "description": "Name of the Claude Code session that files finished concept drafts, as /concepts sends them. Leave empty to only save drafts to a file.",
+      "default": ""
+    }
+  }
+}

@@ -1,0 +1,20 @@
+# Concept chats and drafts: may quote private conversations or code
+.concepts/
+.agent-summaries/
+
+# Notes and settings for one machine
+CLAUDE.local.md
+.claude/settings.local.json
+.claude/worktrees/
+.agent-briefs/
+
+# Written by Claude Code when it loads a mod
+.claude-plugin/types/
+
+# Editors, logs, secrets
+.DS_Store
+*.swp
+*~
+*.log
+.env
+.env.*

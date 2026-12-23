@@ -1,0 +1,14 @@
+{
+  "name": "victorwk93812-mods",
+  "description": "My own Claude Code mods",
+  "owner": {
+    "name": "victorwk93812"
+  },
+  "plugins": [
+    {
+      "name": "concept-wiki",
+      "source": "./concept-wiki",
+      "description": "A concept graph beside the session"
+    }
+  ]
+}
