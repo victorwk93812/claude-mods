@@ -183,6 +183,20 @@ test('a prompt goes through as typed unless Open is picked', async ($, on) => {
   expect(graph()).toEqual({})
 })
 
+test('a prompt from the web or phone goes through as typed', async ($, on) => {
+  const { w, graph, settle } = world(on)
+  await $.session.start(start)
+  const text = '> the sender waits\nwhat is this?'
+  const result = await $.prompt.submit({ ...typed(text), origin: { kind: 'bridge' } })
+  await settle()
+
+  expect(result.drop).toBeUndefined()
+  expect(result.text).toBe(text)
+  expect(w.prompts).toHaveLength(0)
+  expect(w.asked).toHaveLength(0)
+  expect(graph()).toEqual({})
+})
+
 test('Stop suggesting sends the prompt and asks no more', async ($, on) => {
   const { w } = world(on)
   await $.session.start(start)
