@@ -1,4 +1,4 @@
-import type { Doc, Grade, Turn, Ui } from '../types'
+import type { Doc, Grade, MapInfo, Turn, Ui } from '../types'
 import { PANE } from './host'
 import type { Host } from './host'
 import * as ask from './ask'
@@ -100,10 +100,15 @@ const setLive = (io: Host, id: string, value: { text: string; kind: Turn['kind']
     return value ? { ...rest, [id]: value } : rest
   })
 
-export async function send(io: Host, id: string, question: string): Promise<void> {
+/**
+ * Asks in a concept's chat, and says why when no answer was saved. A question
+ * from the browser map is quiet: the terminal neither scrolls nor hears of it.
+ */
+export async function send(io: Host, id: string, question: string, isQuiet = false): Promise<string> {
   if (Object.hasOwn(await io.state.live.get(), id)) {
-    io.ui.toast('Still answering the last question here.')
-    return
+    const busy = 'Still answering the last question here.'
+    if (!isQuiet) io.ui.toast(busy)
+    return busy
   }
   await setLive(io, id, { text: '', kind: 'chat' })
   try {
@@ -113,7 +118,7 @@ export async function send(io: Host, id: string, question: string): Promise<void
       lastQuestion: question.replace(/^>.*\n?/gm, '').trim().slice(0, 200),
     }))
     const turns = await saveNote(io, id, [turn('user', question)])
-    await reply(io, id, turns)
+    return await reply(io, id, turns, isQuiet)
   } finally {
     await setLive(io, id, null)
   }
@@ -129,22 +134,23 @@ export async function retry(io: Host, id: string): Promise<void> {
   }
 }
 
-async function reply(io: Host, id: string, turns: readonly Turn[]): Promise<void> {
+async function reply(io: Host, id: string, turns: readonly Turn[], isQuiet = false): Promise<string> {
   const node = nodeOf(await io.state.graph.get(), id)
-  if (!node) return
-  void io.ui.scroll({ to: 'end', in: PANE }).catch(() => undefined)
+  if (!node) return 'This concept is no longer there.'
+  if (!isQuiet) void io.ui.scroll({ to: 'end', in: PANE }).catch(() => undefined)
   const stop = new AbortController()
   stops.set(id, stop)
   const got = await ask
     .answer(io, node, turns, text => setLive(io, id, { text, kind: 'chat' }).then(() => undefined), stop.signal)
     .finally(() => stops.delete(id))
   if (!got.text) {
-    if (got.reason !== 'stopped') io.ui.toast(`No answer for ${node.title}: ${got.reason}`)
-    return
+    if (!isQuiet && got.reason !== 'stopped') io.ui.toast(`No answer for ${node.title}: ${got.reason}`)
+    return got.reason || 'no reply'
   }
   const text = got.reason === 'stopped' ? `${got.text}\n\n*(stopped here)*` : got.text
   const after = await saveNote(io, id, [turn('assistant', text)])
   later(io, () => refresh(io, id, after))
+  return ''
 }
 
 export const stop = (id: string) => stops.get(id)?.abort()
@@ -323,34 +329,78 @@ export async function saveDocs(io: Host): Promise<void> {
   await io.state.docs.set(now => ({ ...now, note: `Saved to .agent-summaries/concept-${held.nodeId}.md` }))
 }
 
+export const NO_MAP: MapInfo = { url: '', ssh: '', error: '', tailnet: { url: '', note: '' } }
+
+const MAX_QUESTION = 16 * 1024
+
 export async function showMap(io: Host): Promise<void> {
   await go(io, () => ({ view: 'map' }))
   if (isMapUp) return
   isMapUp = true
-  await io.state.map.set(() => ({ url: '', ssh: '', error: '' }))
+  await io.state.map.set(() => ({
+    ...NO_MAP,
+    tailnet: { url: '', note: io.isMapShared ? 'Starting…' : '' },
+  }))
   later(io, async () => {
     let error = 'it stopped'
     try {
-      const server = io.process.spawn({ argv: ['node', `${io.root}/map/server.mjs`, await folder(io)] })
+      const argv = ['node', `${io.root}/map/server.mjs`, await folder(io), ...(io.isMapShared ? ['--tailnet'] : [])]
+      const { token } = await io.process.open({ argv })
+      const tell = (value: unknown) => io.process.send({ token, text: `${JSON.stringify(value)}\n` })
       let rest = ''
-      for await (const { stream, text } of server) {
-        if (stream === 'stderr') {
+      for (;;) {
+        const piece = await io.process.read({ token })
+        if ('exit' in piece) break
+        const text = 'text' in piece ? piece.text : ''
+        if (piece.stream === 'stderr') {
           error = text.trim().split('\n').at(-1) || error
           continue
         }
         const lines = (rest + text).split('\n')
         rest = lines.pop() ?? ''
-        for (const line of lines) {
-          const said = JSON.parse(line) as { url?: string; ssh?: string; open?: string }
-          if (said.url) await io.state.map.set(() => ({ url: said.url!, ssh: said.ssh ?? '', error: '' }))
-          if (said.open) await openNode(io, said.open)
-        }
+        // One bad line is not worth the map.
+        for (const line of lines) await hear(io, line, tell).catch(() => undefined)
       }
     } catch (failed) {
       error = why(failed)
     } finally {
       isMapUp = false
-      await io.state.map.set(() => ({ url: '', ssh: '', error }))
+      await io.state.map.set(() => ({ ...NO_MAP, error }))
     }
   })
+}
+
+const fieldsOf = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+const str = (value: unknown): string => (typeof value === 'string' ? value : '')
+
+/** Acts on one line from the map's server, none of it taken on trust. */
+async function hear(io: Host, line: string, tell: (value: unknown) => Promise<unknown>): Promise<void> {
+  const said = fieldsOf(JSON.parse(line))
+  if (str(said.url)) {
+    await io.state.map.set(now => ({ ...now, url: str(said.url), ssh: str(said.ssh), error: '' }))
+  }
+  if (said.tailnet) {
+    const { url, note } = fieldsOf(said.tailnet)
+    await io.state.map.set(now => ({ ...now, tailnet: { url: str(url), note: str(note) } }))
+  }
+  if (str(said.open) && nodeOf(await loadGraph(io), str(said.open))) await openNode(io, str(said.open))
+  if (said.ask) {
+    const { id, question } = fieldsOf(said.ask)
+    // Not awaited: the map goes on while the answer is written.
+    later(io, () => answerMap(io, str(id), str(question).trim(), tell))
+  }
+}
+
+async function answerMap(
+  io: Host,
+  id: string,
+  question: string,
+  tell: (value: unknown) => Promise<unknown>,
+): Promise<void> {
+  if (!question || question.length > MAX_QUESTION || !nodeOf(await loadGraph(io), id)) return
+  const report = (state: string, reason = '') => tell({ id, state, reason }).catch(() => undefined)
+  await report('answering')
+  const failed = await send(io, id, question, true).catch(why)
+  await report(failed ? 'failed' : 'saved', failed)
 }

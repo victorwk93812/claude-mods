@@ -13,6 +13,12 @@
       "title": "Notes session",
       "description": "Name of the Claude Code session that files finished concept drafts, as /concepts sends them. Leave empty to only save drafts to a file.",
       "default": ""
+    },
+    "mapOnTailscale": {
+      "type": "boolean",
+      "title": "Map on Tailscale",
+      "description": "Also share the browser map on your tailnet, over HTTPS, while a session has it open. Anyone in the tailnet who has the link can read your concepts and ask questions on your Claude usage.",
+      "default": false
     }
   }
 }

@@ -4,6 +4,7 @@ import type { Elements, EngineInterface, Register } from 'claude-code'
 import type { Doc } from '../types'
 import type { Host } from './host'
 import * as act from './actions'
+import { NO_MAP } from './actions'
 import { detect, looksConceptual, splitQuote } from './ask'
 import { plainTerms } from './graph'
 import { folder, loadGraph } from './store'
@@ -37,8 +38,8 @@ const brief = atom({ plugin: 'concept-wiki', key: 'brief' } as const, NO_DOC, { 
 const docs = atom({ plugin: 'concept-wiki', key: 'docs' } as const, NO_DOC, { shape: 'docs-1' })
 const map = atom(
   { plugin: 'concept-wiki', key: 'map' } as const,
-  { url: '', ssh: '', error: '' },
-  { shape: 'map-1' },
+  NO_MAP,
+  { shape: 'map-2' },
 )
 
 const HELP = 'Use /concepts, /concepts <term>, /concepts this (what you highlighted), map, review or brief.'
@@ -50,10 +51,11 @@ const flat = (text: string) => text.replace(/\s+/g, ' ')
  * Binds the engine calls the other files make. Declared here, each spelled in
  * full, so the engine can read what this mod does off its source.
  */
-function hostOf($: EngineInterface, notesSession: string): Host {
+function hostOf($: EngineInterface, notesSession: string, isMapShared = false): Host {
   return {
     root: $.plugin.root,
     notesSession,
+    isMapShared,
     hasLinks: async () => {
       if ((await $.session.surface()) !== 'terminal') return true
       const forced = await $.env.get('FORCE_HYPERLINK')
@@ -94,7 +96,9 @@ function hostOf($: EngineInterface, notesSession: string): Host {
     },
     process: {
       run: (argv, init) => $.process.run(argv, init),
-      spawn: request => $.process.spawn(request),
+      open: request => $.process.open(request),
+      read: args => $.process.read(args),
+      send: args => $.process.send(args),
     },
     prompt: { fill: input => $.prompt.fill(input) },
     state: {
@@ -112,6 +116,7 @@ function hostOf($: EngineInterface, notesSession: string): Host {
 
 export const register: Register = (on, options) => {
   const notesSession = typeof options.notesSession === 'string' ? options.notesSession.trim() : ''
+  const isMapShared = options.mapOnTailscale === true
 
   on('session.start', async ($, e, next) => {
     const io = hostOf($, notesSession)
@@ -126,7 +131,7 @@ export const register: Register = (on, options) => {
     await io.state.review.set(held => (held.now?.isBusy ? { now: null } : held))
     await io.state.brief.set(held => ({ ...held, isBusy: false }))
     await io.state.docs.set(held => ({ ...held, isBusy: false }))
-    await io.state.map.set(() => ({ url: '', ssh: '', error: '' }))
+    await io.state.map.set(() => NO_MAP)
     await act.go(io, now => (now.view === 'map' || now.view === 'review' ? { view: 'graph' } : {}))
     if (await $.fs.exists(await folder(io))) await loadGraph(io)
 
@@ -134,7 +139,7 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
 
   on('command.run', { command: 'concepts' }, async ($, e) => {
-    const io = hostOf($, notesSession)
+    const io = hostOf($, notesSession, isMapShared)
     const args = e.args.trim()
     // Before anything else asks: the highlight goes once this command has run.
     const picked = args === 'this' ? (await $.ui.selection())?.text.trim() : undefined
@@ -207,5 +212,5 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'Pane', requestId: 'concepts' }, ($, e) =>
     // Every element the views use is in each surface's table.
-    drawPane(hostOf($, notesSession), e, $.ui.resolve(e) as Elements['terminal']))
+    drawPane(hostOf($, notesSession, isMapShared), e, $.ui.resolve(e) as Elements['terminal']))
 }

@@ -373,7 +373,20 @@ async function drawMap(io: Host, t: Table) {
             <Button key="copy-ssh" onPress={p => io.ui.copy({ text: held.ssh, surface: p.surface })}>Copy command</Button>
             <Button key="copy-url" onPress={p => io.ui.copy({ text: held.url, surface: p.surface })}>Copy link</Button>
           </Box>
-          <Text dimColor>The link works only while this session runs. Clicking a concept there opens it here.</Text>
+          {(held.tailnet.url || held.tailnet.note) && (
+            <Box flexDirection="column" gap={1}>
+              <Text>Or on any device in your tailnet:</Text>
+              {held.tailnet.url ? <Text bold>{held.tailnet.url}</Text> : <Text dimColor>{held.tailnet.note}</Text>}
+              {held.tailnet.url && (
+                <Box>
+                  <Button key="copy-tailnet" onPress={p => io.ui.copy({ text: held.tailnet.url, surface: p.surface })}>Copy Tailscale link</Button>
+                </Box>
+              )}
+            </Box>
+          )}
+          <Text dimColor>
+            {held.tailnet.url ? 'The links work' : 'The link works'} only while this session runs. Anyone with a link can read your concepts and ask about them.
+          </Text>
         </Box>
       )}
     </Box>

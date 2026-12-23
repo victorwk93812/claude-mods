@@ -50,7 +50,13 @@ export type Review = {
 
 export type Doc = { nodeId: string | null; text: string; isBusy: boolean; note: string }
 
-export type MapInfo = { url: string; ssh: string; error: string }
+export type MapInfo = {
+  url: string
+  ssh: string
+  error: string
+  /** Its address on the tailnet, or why there is none; both empty when that is off. */
+  tailnet: { url: string; note: string }
+}
 
 declare module 'claude-code' {
   interface PluginState {

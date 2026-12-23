@@ -7,7 +7,7 @@
   :root { color-scheme: light dark; --bg: #f6f7f5; --ink: #1d2b2a; --soft: #60706d; --line: #b9c5c1; --node: #2f7d74; --unclear: #c06a1b; --due: #4b5fc4; --card: #fff; }
   @media (prefers-color-scheme: dark) { :root { --bg: #14191a; --ink: #e4ebe8; --soft: #93a39f; --line: #3b4947; --node: #59b3a7; --unclear: #e59a52; --due: #93a3f5; --card: #1e2627; } }
   * { box-sizing: border-box; }
-  body { margin: 0; height: 100vh; overflow: hidden; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, sans-serif; }
+  body { margin: 0; height: 100vh; height: 100dvh; overflow: hidden; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, sans-serif; }
   svg { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
   svg.is-moving { cursor: grabbing; }
   .edge { stroke: var(--line); stroke-width: 1.5; }
@@ -31,6 +31,35 @@
   #card strong { display: block; }
   #card p { margin: 6px 0 0; }
   #card .soft { color: var(--soft); font-size: 13px; }
+  body.is-reading #map { width: calc(100% - var(--panel)); }
+  body.is-reading header { right: calc(var(--panel) + 12px); }
+  body { --panel: min(520px, 50vw); }
+  #chat { position: fixed; inset: 0 0 0 auto; width: var(--panel); display: flex; flex-direction: column; background: var(--card); border-left: 1px solid var(--line); overflow-wrap: anywhere; }
+  #chat[hidden] { display: none; }
+  #bar { display: flex; gap: 8px; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  #talk { flex: 1; overflow-y: auto; padding: 14px; }
+  #talk h2 { margin: 0 0 4px; font-size: 20px; }
+  #summary { margin: 0 0 16px; color: var(--soft); }
+  .turn { margin: 0 0 18px; }
+  .turn.is-user { padding: 8px 12px; background: var(--bg); border-radius: 8px; }
+  .turn > :first-child { margin-top: 0; }
+  .turn > :last-child { margin-bottom: 0; }
+  .turn p { white-space: pre-line; }
+  .turn h3, .turn h4, .turn h5, .turn h6 { margin: 18px 0 6px; font-size: 16px; }
+  .turn pre { overflow-x: auto; padding: 10px; background: var(--bg); border-radius: 6px; overflow-wrap: normal; }
+  .turn code { font: 13px/1.45 ui-monospace, monospace; }
+  .turn blockquote { margin: 0 0 8px; padding-left: 10px; border-left: 3px solid var(--line); color: var(--soft); }
+  .turn .note { color: var(--soft); font-size: 13px; }
+  a, button.term { color: var(--node); }
+  button { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.term { display: inline; padding: 0; border: 0; background: none; text-decoration: underline; text-align: left; }
+  #ask { display: flex; gap: 8px; align-items: flex-end; padding: 10px 14px; border-top: 1px solid var(--line); }
+  textarea { flex: 1; min-width: 0; resize: vertical; font: inherit; font-size: 16px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+  #state { margin: 0; padding: 0 14px 8px; color: var(--soft); }
+  #state:empty { display: none; }
+  #state.is-error { color: var(--unclear); }
+  @media (max-width: 760px) { body { --panel: 100vw; } #chat { border-left: 0; } body.is-reading header, body.is-reading #map { visibility: hidden; } }
   #said { position: fixed; bottom: 14px; left: 14px; color: var(--soft); }
 </style>
 <header>
@@ -40,7 +69,14 @@
 <svg id="map" role="group" aria-label="Concept map"><g id="world"><g id="edges"></g><g id="nodes"></g></g></svg>
 <div id="card" hidden></div>
 <div id="said" role="status"></div>
+<section id="chat" aria-labelledby="title" hidden>
+  <div id="bar"><button id="back" type="button">‹ Graph</button><button id="terminal" type="button">Open in terminal</button></div>
+  <div id="talk"><h2 id="title" tabindex="-1"></h2><p id="summary"></p><div id="turns"></div></div>
+  <p id="state" role="status"></p>
+  <form id="ask"><textarea id="question" rows="2" maxlength="4000" aria-label="Your question"></textarea><button id="send">Ask</button></form>
+</section>
 <script nonce="__NONCE__">
+/* __SHARED__ */
 const token = new URLSearchParams(location.search).get('t')
 const SVG = 'http://www.w3.org/2000/svg'
 const $ = id => document.getElementById(id)
@@ -68,7 +104,7 @@ async function load() {
   }
   if (raw === last) return
   last = raw
-  const found = Object.values(JSON.parse(raw).nodes)
+  const found = JSON.parse(raw)
   const kept = new Map()
   found.forEach((data, i) => {
     const old = nodes.get(data.id), near = nodes.get(data.parent)
@@ -94,14 +130,16 @@ async function load() {
   for (const { data } of nodes.values()) for (const id of data.related ?? []) join(data.id, id, true)
   for (const node of nodes.values()) drawNode(node)
   if (!found.length) $('said').textContent = 'No concepts yet. Ask about one in your session and it appears here.'
+  const isStill = heat <= .02
   heat = 1
   search()
-  requestAnimationFrame(step)
+  showChat()
+  if (isStill) requestAnimationFrame(step)
 }
 
 function drawNode(node) {
   const { data } = node
-  const isDue = data.review && data.review.due <= Date.now() && data.summary
+  const isDue = data.due !== null && data.due <= Date.now() && data.summary
   const g = make('g', $('nodes'), `node${data.isUnclear || data.open?.length ? ' is-unclear' : ''}${isDue ? ' is-due' : ''}`)
   g.setAttribute('tabindex', '0')
   g.setAttribute('role', 'button')
@@ -117,7 +155,7 @@ function drawNode(node) {
   g.addEventListener('pointerleave', () => { card.hidden = true })
   g.addEventListener('focus', () => show(node))
   g.addEventListener('blur', () => { card.hidden = true })
-  g.addEventListener('keydown', e => { if (e.key === 'Enter') open(node) })
+  g.addEventListener('keydown', e => { if (e.key === 'Enter') openChat(data.id) })
 }
 
 function show({ data, el }) {
@@ -139,10 +177,150 @@ function show({ data, el }) {
   card.style.top = `${at.bottom + box.height + 10 < innerHeight ? at.bottom + 8 : Math.max(8, at.top - box.height - 8)}px`
 }
 
-async function open({ data }) {
-  const reply = await fetch(`/open?id=${encodeURIComponent(data.id)}`, { method: 'POST', headers }).catch(() => null)
-  $('said').textContent = reply?.ok ? `Opened "${data.title}" in your terminal.` : 'Could not reach the session.'
+// The open concept is the address's #part, so the browser's own Back works.
+const openChat = id => { location.hash = encodeURIComponent(id) }
+const openId = () => {
+  try { return decodeURIComponent(location.hash.slice(1)) } catch { return '' }
 }
+let shown = null, drawn = '', asked = 0, isSending = false, sent = ''
+
+// The id a [[Term]] names, found as findNode in hooks/graph.ts finds it.
+function idOf(term) {
+  const want = slug(term)
+  if (!want || nodes.has(want)) return want
+  for (const { data } of nodes.values()) if ([data.title, ...data.aliases].some(one => slug(one) === want)) return data.id
+  return ''
+}
+const pressTerm = term => {
+  const id = idOf(term)
+  return id && (() => openChat(id))
+}
+
+function tell(text, isError = false) {
+  $('state').textContent = text
+  $('state').classList.toggle('is-error', isError)
+}
+
+/** Puts the panel in step with the address, and its heading with the graph. */
+function showChat() {
+  const node = nodes.get(openId())
+  const id = node?.data.id ?? null
+  $('chat').hidden = !node
+  document.body.classList.toggle('is-reading', !!node)
+  if (node) {
+    $('title').textContent = node.data.title
+    $('summary').textContent = node.data.summary
+    $('question').placeholder = `Ask about ${node.data.title}`
+  }
+  if (id === shown) return
+  shown = id
+  drawn = ''
+  card.hidden = true
+  $('turns').replaceChildren()
+  $('question').value = sent = ''
+  tell('')
+  if (!id) return
+  $('title').focus()
+  loadChat()
+}
+
+let waiting = 0
+async function loadChat() {
+  clearTimeout(waiting)
+  const id = shown, turn = ++asked
+  if (!id) return
+  let chat = null
+  try {
+    const reply = await fetch(`/chat?id=${encodeURIComponent(id)}`, { headers })
+    if (reply.ok) chat = await reply.json()
+  } catch {}
+  // Something newer was asked for while this was on its way.
+  if (turn !== asked) return
+  const isBusy = chat?.state === 'asked' || chat?.state === 'answering'
+  if (!chat) tell('Lost the session. Run /concepts map again for a new link.', true)
+  else {
+    drawTurns(chat.turns)
+    if (isBusy) tell(chat.state === 'asked' ? 'Sending your question…' : 'Claude is answering…')
+    else if (chat.state === 'failed') {
+      tell(`No answer: ${chat.reason}`, true)
+      // A question that never reached the chat goes back in its box.
+      const isKept = chat.turns.some(one => one.role === 'user' && one.text === sent)
+      if (sent && !isKept && !$('question').value) $('question').value = sent
+      sent = ''
+    }
+    else tell('')
+  }
+  $('send').disabled = isBusy || isSending
+  waiting = setTimeout(loadChat, isBusy ? 1000 : 4000)
+}
+
+function drawTurns(turns) {
+  // The graph's names decide which terms are links, so they count as a change.
+  const now = JSON.stringify([turns, [...nodes.values()].map(n => [n.data.title, n.data.aliases])])
+  if (now === drawn) return
+  const isFirst = drawn === '', before = $('turns').childElementCount
+  drawn = now
+  $('turns').replaceChildren(...turns.map(({ role, kind, text }) => {
+    const el = document.createElement('div')
+    el.className = `turn is-${role}`
+    if (kind === 'dig' && role === 'assistant') {
+      const note = document.createElement('p')
+      note.className = 'note'
+      note.textContent = 'From the code'
+      el.append(note)
+    }
+    el.append(...renderMarkdown(text, document, pressTerm))
+    return el
+  }))
+  if (!turns.length) $('turns').textContent = 'Nothing asked here yet.'
+  if (!isFirst && turns.length > before) $('turns').lastElementChild.scrollIntoView({ block: 'start' })
+}
+
+async function send() {
+  const id = shown, question = $('question').value.trim()
+  if (!id || !question || isSending) return
+  isSending = true
+  asked++
+  clearTimeout(waiting)
+  $('send').disabled = true
+  tell('Sending your question…')
+  let failed = ''
+  try {
+    const reply = await fetch('/ask', { method: 'POST', headers, body: JSON.stringify({ id, question }) })
+    if (!reply.ok) failed = await reply.text()
+  } catch {
+    failed = 'Lost the session. Run /concepts map again for a new link.'
+  }
+  isSending = false
+  if (shown !== id) return
+  $('send').disabled = false
+  if (failed) {
+    tell(failed, true)
+    waiting = setTimeout(loadChat, 4000)
+    return
+  }
+  sent = question
+  $('question').value = ''
+  loadChat()
+}
+
+$('back').addEventListener('click', () => { location.hash = '' })
+$('terminal').addEventListener('click', async () => {
+  const { data } = nodes.get(shown)
+  const reply = await fetch(`/open?id=${encodeURIComponent(data.id)}`, { method: 'POST', headers }).catch(() => null)
+  if (shown !== data.id) return
+  asked++
+  clearTimeout(waiting)
+  waiting = setTimeout(loadChat, 4000)
+  tell(reply?.ok ? `Opened "${data.title}" in your terminal.` : 'Could not reach the session.', !reply?.ok)
+})
+$('ask').addEventListener('submit', e => { e.preventDefault(); send() })
+$('question').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
+  e.preventDefault()
+  send()
+})
+addEventListener('hashchange', showChat)
 
 let held = null
 function step() {
@@ -201,7 +379,7 @@ svg.addEventListener('pointermove', e => {
   } else { view.x += dx; view.y += dy; draw() }
 })
 const drop = isClick => {
-  if (isClick && held?.node && held.moved < 5) open(held.node)
+  if (isClick && held?.node && held.moved < 5) openChat(held.node.data.id)
   held = null
   svg.classList.remove('is-moving')
 }

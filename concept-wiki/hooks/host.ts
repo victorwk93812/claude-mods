@@ -14,6 +14,8 @@ export type Host = {
   root: string
   /** The session drafts can be sent to, by name; empty when none is set. */
   notesSession: string
+  /** Whether the map is shared on the person's tailnet too. */
+  isMapShared: boolean
   /** Whether a link in Markdown shows as a link here, and not as its address. */
   hasLinks: () => Promise<boolean>
   ui: Pick<EngineInterface['ui'], 'toast' | 'status' | 'open' | 'scroll' | 'copy'>
@@ -21,7 +23,7 @@ export type Host = {
   session: Pick<EngineInterface['session'], 'root' | 'id' | 'model' | 'send'>
   fs: Pick<EngineInterface['fs'], 'read' | 'write' | 'exists' | 'stat' | 'list' | 'copy'>
   clock: Pick<EngineInterface['clock'], 'sleep' | 'after'>
-  process: Pick<EngineInterface['process'], 'run' | 'spawn'>
+  process: Pick<EngineInterface['process'], 'run' | 'open' | 'read' | 'send'>
   prompt: Pick<EngineInterface['prompt'], 'fill'>
   state: {
     ui: Cell<Ui>
