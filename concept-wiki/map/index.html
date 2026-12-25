@@ -66,7 +66,28 @@
   #quote { margin: 0 0 16px; padding-left: 10px; border-left: 3px solid var(--line); color: var(--soft); white-space: pre-line; max-height: 9em; overflow-y: auto; }
   #quote:empty { display: none; }
   #live:empty { display: none; }
-  #said { position: fixed; bottom: 14px; left: 14px; right: 14px; color: var(--soft); pointer-events: none; }
+  #said { position: fixed; bottom: 14px; left: 14px; right: 14px; width: fit-content; padding: 4px 8px; border-radius: 6px; background: var(--bg); color: var(--soft); pointer-events: none; }
+  #said:empty { display: none; }
+  #list { position: fixed; inset: 0; overflow-y: auto; padding: 24px 16px 48px; background: var(--bg); }
+  #list[hidden] { display: none; }
+  #list > * { max-width: 640px; margin-left: auto; margin-right: auto; }
+  #list h1 { margin-top: 0; font-size: 22px; }
+  #list p { color: var(--soft); }
+  #projects { margin-top: 0; margin-bottom: 0; padding: 0; list-style: none; }
+  #projects li { display: flex; align-items: stretch; margin: 0 0 10px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  #projects button { min-height: 48px; border: 0; background: none; }
+  #projects .open { flex: 1; min-width: 0; padding: 12px 14px; text-align: left; overflow-wrap: anywhere; }
+  #projects .open span { display: block; color: var(--soft); font-size: 14px; }
+  #projects .open .name { color: var(--ink); font-size: 17px; font-weight: 600; }
+  #projects .open .is-online, #status.is-online { color: var(--node); }
+  #projects .hide { flex: none; min-width: 64px; border-left: 1px solid var(--line); border-radius: 0; color: var(--soft); }
+  #more { min-height: 44px; display: block; }
+  #more[hidden], header[hidden] { display: none; }
+  #status { color: var(--soft); }
+  #offline { margin: 0; padding: 10px 14px 0; color: var(--soft); }
+  #offline[hidden] { display: none; }
+  :focus-visible { outline: 2px solid var(--due); outline-offset: 2px; }
+  @media (pointer: coarse) { button:not(.term), input, textarea { min-height: 44px; } }
   #gate { position: fixed; inset: 0; display: grid; place-content: center; padding: 24px; background: var(--bg); text-align: center; }
   #gate[hidden] { display: none; }
   dialog { width: min(480px, calc(100vw - 24px)); padding: 16px; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
@@ -77,19 +98,29 @@
   #newState { color: var(--unclear); }
   #newState:empty { display: none; }
 </style>
-<header>
+<header id="top" hidden>
+  <button id="home" type="button">‹ Projects</button>
   <strong id="project"></strong>
+  <span id="status" role="status"></span>
   <input id="find" type="search" placeholder="Find a concept" aria-label="Find a concept">
   <div class="key"><i></i>concept<i class="unclear"></i>still unclear<i class="due"></i>due for review</div>
   <button id="add" type="button">New concept</button>
 </header>
 <svg id="map" role="group" aria-label="Concept map"><g id="world"><g id="edges"></g><g id="nodes"></g></g></svg>
 <div id="card" hidden></div>
+<main id="list" hidden>
+  <h1 id="listTitle" tabindex="-1">Your projects</h1>
+  <p id="none"></p>
+  <ul id="projects" aria-labelledby="listTitle"></ul>
+  <button id="more" type="button" aria-expanded="false" hidden></button>
+  <p>Hiding a project only takes it off this list. Its concepts stay where they are, and nothing is deleted.</p>
+</main>
 <div id="said" role="status"></div>
 <section id="chat" aria-labelledby="title" hidden>
   <div id="bar"><button id="back" type="button">‹ Graph</button><button id="terminal" type="button">Open in terminal</button></div>
   <div id="talk"><h2 id="title" tabindex="-1"></h2><p id="summary"></p><p id="quote"></p><div id="turns"></div><div id="live" class="turn"></div></div>
   <p id="state" role="status"></p>
+  <p id="offline" hidden>Offline, so for reading only. Open Claude Code in this project to ask.</p>
   <form id="ask"><textarea id="question" rows="2" maxlength="4000" aria-label="Your question"></textarea><button id="send">Ask</button></form>
 </section>
 <dialog id="new" aria-labelledby="newTitle">
@@ -107,7 +138,9 @@
 /* __SHARED__ */
 const SVG = 'http://www.w3.org/2000/svg'
 const STORE = 'concepts-key'
-const LOST = 'No session answers here now. Open one in your project, or run /concepts map in it.'
+const LOST = 'Nothing answers here now. Open Claude Code in a project and run /concepts map.'
+const FIRST = 'No concepts yet. In Claude Code, open a project, type /concepts and a term, then /concepts map. The project is then listed here.'
+const UNLISTED = "That project isn't listed here."
 const SIGNED_OUT = 'This browser is signed out.'
 const $ = id => document.getElementById(id)
 
@@ -133,9 +166,11 @@ takeKey()
 const svg = $('map'), world = $('world'), card = $('card')
 const middle = () => ({ x: innerWidth / 2, y: innerHeight / 2, k: 1 })
 let nodes = new Map(), edges = [], view = middle(), heat = 0, last = ''
-// Which server answered last, and its project. Every request but /data names the
-// server it is meant for, and another one refuses it.
-let run = '', place = '', loads = 0, movedUntil = 0
+// The project shown, '' for the list, and the session that answers for it, '' when
+// it is offline. What is asked names both, and no other session takes it.
+let place = '', run = '', loads = 0
+// A message that stays for a while.
+let notice = '', noticeUntil = 0
 
 const make = (tag, parent, name) => {
   const el = document.createElementNS(SVG, tag)
@@ -168,59 +203,155 @@ async function call(path, body, method = body ? 'POST' : 'GET') {
     if (!key) lock()
     return { failed: SIGNED_OUT }
   }
-  if (reply.status === 412) load()
-  // A proxy in front answers for itself when no session is there.
-  return { failed: reply.status === 502 || reply.status === 504 ? LOST : await reply.text().catch(() => LOST) }
+  // Another session answers now, or none does.
+  if (reply.status === 412 || reply.status === 409) load()
+  // A proxy in front answers for itself when nothing is there.
+  const { status } = reply
+  return { status, failed: status === 502 || status === 504 ? LOST : await reply.text().catch(() => LOST) }
 }
 
 /** Without a key nothing of a project stays on the page. */
 function lock() {
   $('gate').hidden = false
-  leave()
-  run = place = ''
+  if (location.hash) history.replaceState(null, '', location.pathname)
+  move('')
+  $('projects').replaceChildren()
+  listed = ''
 }
 
-/** Drops all that belongs to the project shown, what is half typed included. */
-function leave() {
-  last = ''
+/** Goes to another project, or the list, and drops all of the last one: what is half typed included. */
+function move(to) {
+  place = to
+  run = last = ''
+  noticeUntil = 0
   nodes = new Map()
   edges = []
   view = middle()
   $('edges').replaceChildren()
   $('nodes').replaceChildren()
   $('project').textContent = ''
+  $('status').textContent = ''
+  $('said').textContent = ''
   document.title = 'Concept map'
   card.hidden = true
+  $('list').hidden = to !== ''
+  $('top').hidden = to === ''
   closeNew()
-  if (location.hash) history.replaceState(null, '', location.pathname)
   showChat()
+}
+
+function say(text, isLasting = false) {
+  if (isLasting) [notice, noticeUntil] = [text, Date.now() + 10_000]
+  const shown = Date.now() < noticeUntil ? notice : text
+  if (shown !== $('said').textContent) $('said').textContent = shown
 }
 
 async function load() {
   const turn = ++loads
   key ||= storedKey()
   if (!key) return lock()
-  const { reply, failed } = await call('/data')
+  const to = route().place
+  if (to !== place) move(to)
+  const { reply, failed, status } = await call(to ? `/data?place=${to}` : '/projects')
   const raw = reply && (await reply.text().catch(() => ''))
   if (turn !== loads) return
   if (!raw) {
-    $('said').textContent = failed ?? LOST
-    return
+    if (status !== 404 || !to) return say(failed ?? LOST)
+    // A bookmark of a project that is gone.
+    history.replaceState(null, '', location.pathname)
+    move('')
+    say(UNLISTED, true)
+    return load()
   }
   $('gate').hidden = true
+  if (to) drawProject(raw)
+  else drawList(JSON.parse(raw).projects)
+}
+
+// The list as it was last drawn, and whether hidden projects are in it.
+let listed = '', isAllShown = false
+const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`
+
+function drawList(projects) {
+  say('')
+  $('list').hidden = false
+  const hidden = projects.filter(one => one.isHidden).length
+  const shown = projects.filter(one => isAllShown || !one.isHidden)
+  // Looked at every few seconds: drawn anew only when it reads differently.
+  const now = JSON.stringify([hidden, isAllShown, shown.map(one => (one.isOnline ? { ...one, seen: 0 } : one))])
+  if (now === listed) return
+  listed = now
+  $('none').textContent = !projects.length ? FIRST : shown.length ? '' : 'All your projects are hidden.'
+  $('more').hidden = !hidden
+  $('more').textContent = isAllShown ? 'Leave out hidden projects' : `Show ${plural(hidden, 'hidden project')}`
+  $('more').setAttribute('aria-expanded', isAllShown)
+  const held = document.activeElement?.id
+  $('projects').replaceChildren(...shown.map(rowOf))
+  if (/^(open|hide)-/.test(held)) (document.getElementById(held) ?? $('listTitle')).focus()
+}
+
+const element = (tag, name, text) => {
+  const el = document.createElement(tag)
+  if (name) el.className = name
+  if (text) el.textContent = text
+  return el
+}
+
+function rowOf(one) {
+  const row = element('li')
+  const open = element('button', 'open')
+  open.type = 'button'
+  open.id = `open-${one.place}`
+  open.append(element('span', 'name', one.name))
+  if (one.where) open.append(element('span', '', one.where))
+  const seen = one.seen ? `, last seen ${new Date(one.seen).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}` : ''
+  open.append(
+    one.isOnline ? element('span', 'is-online', '● Online') : element('span', '', `○ Offline${seen}`),
+    element('span', '', countsIn(one.counts) + (one.isHidden ? ' · hidden' : '')),
+  )
+  open.addEventListener('click', () => { location.hash = one.place })
+  const hide = element('button', 'hide', one.isHidden ? 'Show' : 'Hide')
+  hide.type = 'button'
+  hide.id = `hide-${one.place}`
+  hide.setAttribute('aria-label', `${one.isHidden ? 'Show' : 'Hide'} ${one.name}${one.where && `, ${one.where}`}`)
+  hide.addEventListener('click', async () => {
+    const { failed } = await call(`/hide?place=${one.place}`, { isHidden: !one.isHidden })
+    if (failed) say(failed, true)
+    else if (!one.isHidden) say(`Hidden: ${one.name}. Its concepts are not deleted.`, true)
+    if (!place) load()
+  })
+  row.append(open, hide)
+  return row
+}
+function countsIn(counts) {
+  if (!counts) return "Its concepts can't be read just now"
+  const { concepts, due, unclear } = counts
+  return [plural(concepts, 'concept'), due && `${due} due for review`, unclear && `${unclear} still unclear`].filter(Boolean).join(' · ')
+}
+
+/** Notes which session answers for the project, and turns off what needs one. */
+function setRun(now) {
+  run = now
+  const text = run ? '● Online' : '○ Offline, reading only'
+  if ($('status').textContent !== text) $('status').textContent = text
+  $('status').classList.toggle('is-online', !!run)
+  $('offline').hidden = !!run
+  $('question').disabled = $('add').disabled = $('terminal').disabled = $('create').disabled = !run
+  $('send').disabled = !run || isBusy || isSending
+}
+
+function drawProject(raw) {
   const now = JSON.parse(raw)
-  const isMoved = place !== '' && now.place !== place
-  if (isMoved) leave()
-  run = now.run
-  place = now.place
+  const wasOnline = !!run
+  setRun(now.run)
   $('project').textContent = now.project
   document.title = `${now.project} · concepts`
-  if (isMoved) movedUntil = Date.now() + 10_000
-  $('said').textContent = Date.now() < movedUntil
-    ? `This address now shows ${now.project}.`
-    : now.nodes.length ? '' : 'No concepts yet. Ask about one in your session, or press New concept.'
-  if (raw === last) return
-  last = raw
+  say(!run ? 'Open Claude Code in this project to ask.' : now.nodes.length ? '' : 'No concepts yet. Ask about one in your session, or press New concept.')
+  // Terms with no concept can be pressed only while somebody could make one.
+  if (wasOnline !== !!run) showChat()
+  const drawnNow = JSON.stringify(now.nodes)
+  if (drawnNow === last) return
+  last = drawnNow
   const found = now.nodes
   const kept = new Map()
   found.forEach((data, i) => {
@@ -295,12 +426,14 @@ function show({ data, el }) {
   card.style.top = `${at.bottom + box.height + 10 < innerHeight ? at.bottom + 8 : Math.max(8, at.top - box.height - 8)}px`
 }
 
-// The open concept is the address's #part, so the browser's own Back works.
-const openChat = id => { location.hash = encodeURIComponent(id) }
-const openId = () => {
-  try { return decodeURIComponent(location.hash.slice(1)) } catch { return '' }
+// The project and concept shown are the address's #part, so the browser's own Back
+// and a bookmark work: #<place> or #<place>/<id>.
+function route() {
+  const [, place = '', id = ''] = /^#([\w-]{16})(?:\/(.*))?$/.exec(location.hash) ?? []
+  try { return { place, id: decodeURIComponent(id) } } catch { return { place, id: '' } }
 }
-let shown = null, chat = null, drawn = '', written = '', asked = 0, isSending = false, isMaking = false, sent = ''
+const openChat = id => { location.hash = `${place}/${encodeURIComponent(id)}` }
+let shown = null, chat = null, drawn = '', written = '', asked = 0, isSending = false, isBusy = false, isMaking = false, sent = ''
 
 // The id a [[Term]] names, found as findNode in hooks/graph.ts finds it.
 function idOf(term) {
@@ -312,7 +445,7 @@ function idOf(term) {
 const pressTerm = term => {
   const id = idOf(term)
   if (id) return { press: () => openChat(id) }
-  return slug(term) ? { press: () => create({ title: term, parent: shown }, tell), isNew: true } : undefined
+  return run && slug(term) ? { press: () => create({ title: term, parent: shown }, tell), isNew: true } : undefined
 }
 
 function tell(text, isError = false) {
@@ -322,7 +455,7 @@ function tell(text, isError = false) {
 
 /** Puts the panel in step with the address, and its heading with the graph. */
 function showChat() {
-  const node = nodes.get(openId())
+  const node = route().place === place ? nodes.get(route().id) : undefined
   const id = node?.data.id ?? null
   $('chat').hidden = !node
   document.body.classList.toggle('is-reading', !!node)
@@ -345,6 +478,8 @@ function showChat() {
   $('turns').replaceChildren()
   drawLive('')
   $('question').value = sent = ''
+  isBusy = false
+  $('send').disabled = !run || isSending
   tell('')
   if (!id) return
   $('title').focus()
@@ -363,7 +498,7 @@ async function loadChat() {
   clearTimeout(waiting)
   const id = shown, turn = ++asked
   if (!id) return
-  const { reply, failed } = await call(`/chat?id=${encodeURIComponent(id)}&have=${chat?.version ?? ''}`)
+  const { reply, failed } = await call(`/chat?place=${place}&id=${encodeURIComponent(id)}&have=${chat?.version ?? ''}`)
   const got = reply && (await reply.json().catch(() => null))
   // Something newer was asked for while this was on its way.
   if (turn !== asked) return
@@ -374,7 +509,8 @@ async function loadChat() {
   }
   const isFirst = !chat
   chat = { ...got, turns: got.turns ?? chat?.turns ?? [] }
-  const isBusy = got.state === 'asked' || got.state === 'answering'
+  isBusy = got.state === 'asked' || got.state === 'answering'
+  setRun(got.run)
   keepPlace(() => {
     drawTurns(chat.turns)
     drawLive(got.partial)
@@ -387,7 +523,6 @@ async function loadChat() {
     if (sent && !isKept && !$('question').value) $('question').value = sent
     sent = ''
   } else tell('')
-  $('send').disabled = isBusy || isSending
   waiting = setTimeout(loadChat, isBusy ? 500 : 4000)
 }
 
@@ -401,7 +536,7 @@ function keepPlace(change, isFirst = false) {
 
 function drawTurns(turns) {
   // The graph's names decide what a term's press does, so they count as a change.
-  const now = JSON.stringify([turns, [...nodes.values()].map(n => [n.data.title, n.data.aliases])])
+  const now = JSON.stringify([!!run, turns, [...nodes.values()].map(n => [n.data.title, n.data.aliases])])
   if (now === drawn) return
   drawn = now
   $('turns').replaceChildren(...turns.map(({ role, kind, text }) => {
@@ -431,16 +566,18 @@ function drawLive(partial) {
 
 async function send() {
   const id = shown, question = $('question').value.trim()
-  if (!id || !question || isSending) return
+  if (!id || !question || !run || isBusy || isSending) return
   isSending = true
   asked++
   clearTimeout(waiting)
   $('send').disabled = true
   tell('Sending your question…')
-  const { failed } = await call('/ask', { id, question })
+  const from = place
+  const { failed } = await call(`/ask?place=${from}`, { id, question })
   isSending = false
-  if (shown !== id) return
-  $('send').disabled = false
+  $('send').disabled = !run || isBusy
+  // Another project may have a concept of the same name.
+  if (shown !== id || place !== from) return
   if (failed) {
     tell(failed, true)
     pause()
@@ -454,11 +591,11 @@ async function send() {
 
 /** Has the session make a concept, or find the one so named, and goes there. */
 async function create(fields, report) {
-  if (isMaking) return
+  if (isMaking || !run) return
   isMaking = true
   const from = place
   report(`Making "${fields.title}"…`)
-  const { reply, failed } = await call('/new', fields)
+  const { reply, failed } = await call(`/new?place=${from}`, fields)
   const id = reply && (await reply.json().catch(() => ({}))).id
   isMaking = false
   // The page has moved on to another project, and this belongs to the last one.
@@ -492,11 +629,16 @@ $('make').addEventListener('submit', e => {
     openChat(id)
   } else create({ title, quote, question }, text => { $('newState').textContent = text })
 })
-$('back').addEventListener('click', () => { location.hash = '' })
+$('back').addEventListener('click', () => { location.hash = place })
+$('home').addEventListener('click', () => { location.hash = '' })
+$('more').addEventListener('click', () => {
+  isAllShown = !isAllShown
+  load()
+})
 $('terminal').addEventListener('click', async () => {
-  const id = shown, { title } = nodes.get(id).data
-  const { failed } = await call(`/open?id=${encodeURIComponent(id)}`, undefined, 'POST')
-  if (shown !== id) return
+  const id = shown, from = place, { title } = nodes.get(id).data
+  const { failed } = await call(`/open?place=${from}&id=${encodeURIComponent(id)}`, undefined, 'POST')
+  if (shown !== id || place !== from) return
   pause()
   tell(failed ?? `Opened "${title}" in your terminal.`, !!failed)
 })
@@ -507,8 +649,12 @@ $('question').addEventListener('keydown', e => {
   send()
 })
 addEventListener('hashchange', () => {
-  if (takeKey()) load()
-  showChat()
+  const from = place
+  if (!takeKey() && route().place === place) return showChat()
+  load()
+  // What had the focus is no longer on the page.
+  if (place && place !== from) $('home').focus()
+  else if (from && !place) (document.getElementById(`open-${from}`) ?? $('listTitle')).focus()
 })
 
 // Every finger or mouse button down, where it is; and the node or the ground one holds.

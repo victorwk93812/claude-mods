@@ -1,11 +1,10 @@
 // The one lasting key that signs a browser in to this user's maps.
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { chmod, link, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { chmod, link, readFile, rename } from 'node:fs/promises'
+import { join } from 'node:path'
 
-const base = process.env.XDG_STATE_HOME ?? ''
-export const folder = join(isAbsolute(base) ? base : join(homedir(), '.local', 'state'), 'concept-wiki')
+import { folder, putWhole } from './state.mjs'
+
 const path = join(folder, 'key')
 
 /** The key as it stands on disk now; '' when there is none to use. */
@@ -17,18 +16,7 @@ export async function readKey() {
   return /^[\w-]{43}$/.test(held) ? held : ''
 }
 
-// Whole before it has its name, so nobody reads half a key.
-async function place(putInPlace) {
-  await mkdir(folder, { recursive: true, mode: 0o700 })
-  await chmod(folder, 0o700)
-  const draft = join(folder, `.${randomBytes(8).toString('hex')}`)
-  try {
-    await writeFile(draft, randomBytes(32).toString('base64url'), { mode: 0o600, flag: 'wx' })
-    await putInPlace(draft)
-  } finally {
-    await rm(draft, { force: true })
-  }
-}
+const place = putInPlace => putWhole(randomBytes(32).toString('base64url'), putInPlace)
 
 export const resetKey = () => place(draft => rename(draft, path))
 
