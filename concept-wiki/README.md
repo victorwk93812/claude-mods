@@ -30,7 +30,7 @@ Run `/concepts map` in a project. The Concepts pane then shows two things:
 - **An address to bookmark.** It is the same for all your projects, and from one session to the next.
 - **A sign-in link**, which is that address with a key in it. Open it once in each browser you use. The key stays in that browser, and the address alone is enough from then on.
 
-The page opens on the list of your projects. Each shows whether it is online or offline, how many concepts it has, and how many are due or still unclear. A project is added when a session puts it on the page and it has a concept.
+The page opens on the list of your projects. Each shows whether it is online or offline, how many concepts it has, and how many are due or still unclear. A project is added when a session puts it on the page. With no concepts yet, it is listed only while that session is open: open it there and press **New concept** to make the first. Once it has one, it stays.
 
 - **Online** means that a session with this mod is open there and on the page. You can read, ask and start concepts. Several projects can be online at once.
 - **Offline** means you can only read. To ask, open Claude Code in that project.
@@ -120,7 +120,7 @@ The **Docs** view then shows a **Send to** button once a draft is ready.
 
 **Map port** (4747): the port of the browser map on this machine, from 1024 to 65535. If you change it, change the Tailscale setup to match, and run the service's command again if you use the service. All your projects share one page, at the port of the session or service that serves it.
 
-**Start the map with the session** (off by default): put a project that already has concepts online whenever you open a terminal session in it, so that the bookmark works and you can ask there without `/concepts map`.
+**Start the map with the session** (off by default): put a project that already has concepts online whenever you open a terminal session in it, so that the bookmark works and you can ask there without `/concepts map`. A project with no concepts yet goes online as soon as you make its first in the terminal.
 
 From a shell, both values are written as text:
 

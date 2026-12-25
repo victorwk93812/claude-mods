@@ -23,7 +23,7 @@
     "mapWithSession": {
       "type": "boolean",
       "title": "Start the map with the session",
-      "description": "Put a project that has concepts online on the map's page whenever a terminal session is open in it, without /concepts map. The page is up for as long as such a session is.",
+      "description": "Put a project that has concepts online on the map's page whenever a terminal session is open in it, without /concepts map. One with none yet goes online when you make its first here. The page is up for as long as such a session is.",
       "default": false
     }
   }

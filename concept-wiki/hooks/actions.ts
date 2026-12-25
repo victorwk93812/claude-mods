@@ -60,10 +60,12 @@ async function addConcept(io: Host, want: Opening): Promise<Added> {
   const now = Date.now()
   let id = ''
   let isNew = false
+  let isFirst = false
   // Judged inside the write, so two sessions naming one concept make one node.
   const value = await changeGraph(io, held => {
     const known = findNode(held, want.title)
     isNew = !known
+    isFirst = Object.keys(held.nodes).length === 0
     if (known) {
       id = known.id
       return held
@@ -74,6 +76,8 @@ async function addConcept(io: Host, want: Opening): Promise<Added> {
     return { ...held, nodes: { ...held.nodes, [id]: node } }
   })
   if (isNew) await saveNote(io, id)
+  // As at the start of a session, had there been a concept then.
+  if (isFirst && io.isMapAuto) later(io, () => startMap(io, true))
   const title = nodeOf(value, id)?.title ?? want.title
   const question = want.question?.trim() || (isNew ? `Explain ${title}${want.quote ? ', as it comes up in that passage' : ''}.` : '')
   const quote = question && !isNew && want.quote ? `${want.quote.split('\n').map(l => `> ${l}`).join('\n')}\n\n` : ''
