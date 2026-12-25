@@ -1,10 +1,11 @@
 // Checks how sessions of different versions get along: node --test map/*.check.mjs
 import assert from 'node:assert/strict'
+import { hostname } from 'node:os'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { oddHub, oldSession } from './check/old.mjs'
-import { controlOf, ends, hubOf, sayTo, second, serve, shared } from './check/world.mjs'
+import { HOST, controlOf, ends, hubOf, sayTo, second, serve, shared, socketIn } from './check/world.mjs'
 import { version } from './version.mjs'
 
 test('a session of version 0.3.0 is left alone, until /concepts map asks it to make way', async () => {
@@ -52,4 +53,21 @@ test('a hub and a member that do not understand each other say so, and nothing h
     one.child.kill()
     await ends(one.child.pid)
   }))
+})
+
+test('what a hub of version 0.4.0 leaves out of the address is filled in, or called unknown', async () => {
+  const at = await shared()
+  const said = { local: 'http://127.0.0.1:4747/', tailnet: '', remote: 'http://127.0.0.1:4747/', ssh: 'ssh -L 4747:/a.sock here', sshNote: '', note: '', key: 'k'.repeat(43) }
+  const joined = { protocol: 1, version: '0.0.1', isService: true }
+  const hub = await oddHub(at.state, { joined }, { address: said }, { address: { ...said, tailnet: `https://${HOST}/`, sshNote: 'No socket.' } })
+  const one = await serve({ ...at, isRacing: true })
+  const { address } = await one.heard(said => said.address)
+  assert.deepEqual([address.far, address.tailscale, address.machine, address.service], ['unknown', 'unknown', hostname(), 'other'])
+  assert.equal(address.config, `Host ${hostname()}\n  LocalForward 4748 ${socketIn(at.state)}`)
+  assert.equal(address.remote, 'http://127.0.0.1:4748/')
+  const { address: next } = await one.heard(said => said.address)
+  assert.deepEqual([next.tailscale, next.config, next.ssh], ['on', undefined, said.ssh])
+  one.child.kill()
+  await ends(one.child.pid)
+  hub.close()
 })
