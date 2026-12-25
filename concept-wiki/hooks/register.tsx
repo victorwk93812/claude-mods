@@ -14,8 +14,8 @@ const NO_DOC: Doc = { nodeId: null, text: '', isBusy: false, note: '' }
 
 const ui = atom(
   { plugin: 'concept-wiki', key: 'ui' } as const,
-  { view: 'graph', nodeId: null, stack: [], collapsed: [], isMuted: false },
-  { shape: 'ui-1' },
+  { view: 'graph', nodeId: null, stack: [], collapsed: [], isMuted: false, reviewed: 0 },
+  { shape: 'ui-2' },
 )
 const graph = atom(
   { plugin: 'concept-wiki', key: 'graph' } as const,
@@ -67,6 +67,7 @@ function hostOf($: EngineInterface, settings: Pick<Host, 'notesSession' | 'mapPo
       status: text => $.ui.status(text),
       open: pane => $.ui.open(pane),
       scroll: args => $.ui.scroll(args),
+      focus: args => $.ui.focus(args),
       copy: args => $.ui.copy(args),
     },
     model: {

@@ -36,6 +36,8 @@ export type Ui = {
   stack: string[]
   collapsed: string[]
   isMuted: boolean
+  /** How many concepts this run of the review is past. */
+  reviewed: number
 }
 
 export type Live = Record<string, { text: string; kind: 'chat' | 'dig' }>

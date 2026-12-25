@@ -224,9 +224,19 @@ export async function toMain(io: Host, id: string): Promise<void> {
   await io.prompt.fill({ text: `About ${node.title} (${node.summary || 'see my concept notes'}): `, mode: 'append' })
 }
 
-export async function startReview(io: Host): Promise<void> {
+/** Puts the keys on what comes next, if the pane has them: nothing is taken from the prompt. */
+const point = (io: Host, key: string) => void io.ui.focus({ requestId: PANE, key }).catch(() => undefined)
+
+/** Goes on with the review that is open, if its concept is still due, else starts one. */
+export async function openReview(io: Host): Promise<void> {
+  const { now } = await io.state.review.get()
+  const isDue = dueNodes(await io.state.graph.get(), Date.now()).some(node => node.id === now?.id)
+  await (isDue ? go(io, () => ({ view: 'review' })) : startReview(io))
+}
+
+export async function startReview(io: Host, reviewed = 0): Promise<void> {
   const node = dueNodes(await io.state.graph.get(), Date.now())[0]
-  await go(io, () => ({ view: 'review' }))
+  await go(io, () => ({ view: 'review', reviewed }))
   if (!node) {
     await io.state.review.set(() => ({ now: null }))
     return
@@ -237,6 +247,7 @@ export async function startReview(io: Host): Promise<void> {
   await io.state.review.set(held =>
     held.now?.id === node.id ? { now: { ...base, question, isBusy: false } } : held,
   )
+  point(io, 'recall')
 }
 
 export async function answerReview(io: Host, given: string): Promise<void> {
@@ -254,6 +265,8 @@ export async function answerReview(io: Host, given: string): Promise<void> {
       feedback: got?.feedback || 'I could not grade that one. Pick how it went.',
     },
   }))
+  void io.ui.scroll({ to: 'end', in: PANE }).catch(() => undefined)
+  if (got) point(io, `grade-${got.grade}`)
 }
 
 /** Saves how a review went, then moves to the next one. */
@@ -266,7 +279,7 @@ export async function settleReview(io: Host, grade: Grade): Promise<void> {
     isUnclear: grade === 'missed' ? true : node.isUnclear,
   }))
   await saveNote(io, now.id)
-  await startReview(io)
+  await startReview(io, (await io.state.ui.get()).reviewed + 1)
 }
 
 const EMPTY_DOC: Doc = { nodeId: null, text: '', isBusy: false, note: '' }
