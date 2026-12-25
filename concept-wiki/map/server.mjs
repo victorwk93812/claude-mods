@@ -1,9 +1,10 @@
-// Serves the concept map on 127.0.0.1, for as long as its parent runs.
+// Serves the concept map on 127.0.0.1 and on a socket, for as long as its parent runs.
 //   node server.mjs <.concepts folder> <port> [--wait]
-// With --wait it takes the port only once it is free, else it claims it at once.
+// With --wait it takes the address only once it is free, else it claims it at once.
 //
 // Prints one JSON object to a line:
-//   { address: { local, tailnet, ssh, key, note } } while served, { address: null } while waiting
+//   { address: { local, tailnet, remote, ssh, sshNote, key, note } } while served,
+//   { address: null }                               while waiting
 //   { open: id }                                    show a concept in the terminal
 //   { ask: { id, question } }
 //   { make: { job, title, quote, question, parent } }
@@ -18,7 +19,8 @@ import { basename, dirname, join, resolve as absolute } from 'node:path'
 import { createInterface } from 'node:readline'
 
 import { holdAddress } from './address.mjs'
-import { ensureKey, isSame, readKey } from './key.mjs'
+import { placesIn } from './control.mjs'
+import { ensureKey, folder as stateFolder, isSame, readKey } from './key.mjs'
 import { slug } from './text.mjs'
 
 const [folder, port, flag] = process.argv.slice(2)
@@ -207,11 +209,6 @@ async function answer(request, response) {
       'content-security-policy': `default-src 'none'; connect-src 'self'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
     })
   }
-  const toHolder = await address.answer(request, url)
-  if (toHolder) {
-    if (toHolder.after) response.on('finish', toHolder.after)
-    return reply(toHolder.status, toHolder.body, undefined, { connection: 'close' })
-  }
 
   // A header another site can't set without asking, which nothing here allows.
   // The key is read each time, so a new one counts at once.
@@ -265,19 +262,33 @@ async function answer(request, response) {
   return made.id ? json({ id: made.id }) : reply(503, made.reason)
 }
 
+// ssh reads the path of a socket too: there `:` ends it, and `%` starts a name.
+function sshTo(path, from) {
+  const forward = `${from}:${path.replace(/[\\:]/g, '\\$&').replaceAll('%', '%%')}`
+  const isPlain = /^[\w./:%@+=,-]+$/.test(forward)
+  return `ssh -L ${isPlain ? forward : `'${forward.replaceAll("'", "'\\''")}'`} ${hostname()}`
+}
+
 const address = holdAddress({
   wanted: Number(port),
+  places: placesIn(stateFolder, hostname()),
   handler: (request, response) =>
     answer(request, response).catch(() => {
       if (!response.headersSent) response.writeHead(503, SAFE)
       response.end('try again')
     }),
   onChange: at => {
-    const number = at && new URL(at.local).port
-    say({ address: at ? { ...at, key, ssh: `ssh -L ${number}:127.0.0.1:${number} ${hostname()}` } : null })
+    if (!at) return say({ address: null })
+    const { socket, ...shown } = at
+    const from = new URL(at.remote).port
+    const ssh = socket ? sshTo(socket, from) : `ssh -L ${from}:127.0.0.1:${from} ${hostname()}`
+    say({ address: { ...shown, key, ssh } })
   },
   onFailure: fail,
 })
+
+process.on('exit', address.close)
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => process.exit(0))
 
 if (flag === '--wait') address.wait()
 else address.claim()

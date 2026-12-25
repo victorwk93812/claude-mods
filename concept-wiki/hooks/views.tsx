@@ -382,6 +382,9 @@ async function drawMap(io: Host, t: Table) {
             <Box flexDirection="column">
               <Text>If this machine is remote, run this on your own computer first:</Text>
               <Text bold>{held.ssh}</Text>
+              {held.sshNote && <Text color="warning">{held.sshNote}</Text>}
+              {held.remote !== held.local && <Text>There, open this link instead of the one below:</Text>}
+              {held.remote !== held.local && <Text bold>{`${held.remote}#key=${held.key}`}</Text>}
             </Box>
           )}
           <Text>Open this link once in each browser, to sign it in:</Text>

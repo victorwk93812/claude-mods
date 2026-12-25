@@ -39,7 +39,7 @@ const docs = atom({ plugin: 'concept-wiki', key: 'docs' } as const, NO_DOC, { sh
 const map = atom(
   { plugin: 'concept-wiki', key: 'map' } as const,
   NO_MAP,
-  { shape: 'map-3' },
+  { shape: 'map-4' },
 )
 
 const HELP = 'Use /concepts, /concepts <term>, /concepts this (what you highlighted), map, map reset, review or brief.'
