@@ -153,7 +153,9 @@ test('on the own computer the address here comes first, and what is not needed s
     '○ Your own computer, over SSH: not seen yet',
   ])
   const said = await m.all()
-  for (const part of ['This project is online on server.', LOCAL, SERVE, 'Only if you connect to this machine over SSH.', `#key=${KEY}`]) expect(said).toContain(part)
+  for (const part of ['This project is online on server.', LOCAL, SERVE, `Host server\n  LocalForward 4748 ${SOCKET}`, `#key=${KEY}`]) expect(said).toContain(part)
+  expect(said.join('\n')).toContain('Only if you connect to this machine over SSH.')
+  expect(await m.has('copy-ssh')).toBe(false)
   expect(await m.copied('link-local')).toBe(signedIn(LOCAL))
   expect(await m.copied('copy-serve')).toBe(SERVE)
   expect(await m.has('code')).toBe(false)
@@ -178,13 +180,13 @@ test('on a server nobody has come to, the pane has all it takes, and the reply t
   expect(await m.ways()).toEqual([
     '✓ A browser on this machine: ready',
     '○ Your own computer, over SSH: not seen yet',
-    '○ Any device in your tailnet, a phone too: not in one',
+    '○ Any device in your tailnet, a phone too: no tailnet here',
   ])
   expect(await m.copied('copy-config')).toBe(`Host server\n  LocalForward 4748 ${SOCKET}`)
   expect(await m.copied('copy-ssh')).toBe(`ssh -L 4748:${SOCKET} server`)
   expect(await m.copied('link-ssh')).toBe(signedIn(FAR))
   const said = (await m.all()).join('\n')
-  for (const part of ['has to end on server,', 'take the next free one', "Tailscale isn't running on server"]) expect(said).toContain(part)
+  for (const part of ['must end on server,', 'take the next free number', "Tailscale isn't running on server"]) expect(said).toContain(part)
   await m.ui.unmount()
 })
 
@@ -282,7 +284,7 @@ test('what is in the way is said: Funnel, a taken port, no socket, an older vers
   await says('which is taken now')
   expect(await m.has('copy-serve')).toBe(false)
   expect(await m.copied('link-local')).toBe(signedIn('http://127.0.0.1:5000/'))
-  await m.print(up({ sshNote: 'SSH has no socket here.', config: '', far: 'unknown' }))
+  await m.print(up({ sshNote: 'SSH has no socket here.', config: '', far: 'unknown', remote: '' }))
   await says('SSH has no socket here.')
   expect(await m.has('copy-config')).toBe(false)
   expect((await m.ways()).at(-1)).toContain('! Your own computer, over SSH: only by the port')
@@ -291,7 +293,7 @@ test('what is in the way is said: Funnel, a taken port, no socket, an older vers
   await m.print({ address: { machine, local, tailnet: '', remote, ssh, config, sshNote: '', key, note: '', service: 'other', far: 'unknown', tailscale: 'unknown' } })
   expect(await m.ways()).toEqual(['✓ A browser on this machine: ready', "○ Any device in your tailnet, a phone too: can't tell", "○ Your own computer, over SSH: can't tell"])
   await says('An older version serves the page')
-  expect(await m.copied('copy-ssh')).toBe(ssh)
+  expect(await m.copied('copy-config')).toBe(config)
   await m.ui.unmount()
 })
 
