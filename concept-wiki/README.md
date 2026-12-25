@@ -19,7 +19,29 @@ In a Claude Code terminal session:
 - `/concepts map` puts the project on a page for your browser, with a zoomable map (needs Node); `/concepts map reset` signs every browser out
 - `/concepts map service` gives the command that keeps that page up when no session is open
 
-Highlighting and hover cards need the fullscreen terminal view. Answers, summaries and concept detection use your normal Claude usage.
+The Concepts pane has four views, named in its top line: **Concepts**, **Map**, **Review** and **Brief**. Click a name, or move with Tab and press Enter.
+
+**Concepts** lists what you have, each concept under the one it came up in. A sign in front says how you stand with it. The end of the row says `due`, `unclear`, or how long ago you opened it:
+
+| Sign | Meaning |
+| --- | --- |
+| `●` | due for review |
+| `?` | unclear: you marked it, or a question about it is still open |
+| `✓` | you recalled it in a review |
+| `…` | an answer is being written |
+
+Point at a row to read its summary and open questions under the list, and click it to open its chat. `▾` folds a branch. **Continue with** goes back to the concept you opened last. In a low pane the list has all the room, and the details are left out.
+
+In a **chat**, the top line is the way back: click any concept in it. Type a question at the bottom, or use the row above it:
+
+- **Dig into code** has the project's own code read for the concept.
+- **Still unclear** marks it with `?`, until you press **Clear now**.
+- **Docs** writes a note from the chat, for you to check and save.
+- **To main chat** puts the concept into your prompt.
+
+**Review** asks about one concept after another until none is due. Each grade says when the concept comes back, such as `Got it · 7d`. While the pane has the keys, Enter takes the suggested grade.
+
+Highlighting and hover details need the fullscreen terminal view. Answers, summaries and concept detection use your normal Claude usage.
 
 Panes are drawn in the terminal, not on claude.ai or a phone, so questions you send from there stay in the main chat. The browser map works there, in a tab of its own.
 
