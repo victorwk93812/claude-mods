@@ -4,7 +4,7 @@
 // session of version 0.3.0 the address, and is not put first in its project.
 //
 // Prints one JSON object to a line:
-//   { address: { local, tailnet, remote, ssh, sshNote, key, note, service } }
+//   { address: { ..., key, machine, service } }     where the page is (address.mjs)
 //   { address: null, note }                         on no page, and why
 //   { open: id }                                    show a concept in the terminal
 //   { ask: { id, question } }

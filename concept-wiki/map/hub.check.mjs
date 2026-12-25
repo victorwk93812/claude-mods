@@ -48,7 +48,8 @@ test('of sessions that find a dead socket at once, one gets the address and the 
     const { key } = (await all[0].heard(said => said.address)).address
     const page = browser({ at: socketIn(at.state), key, place: '' })
     for (const s of all.slice(1)) await s.heard(said => said.address)
-    const holder = await holderOf(all)
+    // An address is said for other reasons too, so it alone doesn't tell of a new hub.
+    const holder = await until(() => holderOf(all), 'a hub')
     // Long enough for a second one to turn up, or a socket to be lost.
     await sleep(500)
     assert.equal(await holderOf(all), holder)
@@ -81,7 +82,7 @@ test('a hub that is stopped is not dead: /concepts map gives a port of its own t
   const two = await serve({ ...at, dir: second })
   assert.match(two.address.note, /doesn't answer/)
   assert.match(two.address.sshNote, /doesn't answer/)
-  assert.match(two.address.ssh, new RegExp(`^ssh -L ${two.at}:127.0.0.1:${two.at} `))
+  assert.match(two.address.ssh, new RegExp(`^ssh -L 4748:127.0.0.1:${two.at} `))
   assert.deepEqual((await two.list()).map(one => one.name), ['second-project'])
   // One that had joined finds out when it is asked for the map.
   member.tell({ claim: true })
