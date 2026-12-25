@@ -16,6 +16,8 @@ export type Host = {
   notesSession: string
   /** The browser map's port; 0 when the setting holds none that can be used. */
   mapPort: number
+  /** Whether this session puts its project online by itself, as the setting has it. */
+  isMapAuto: boolean
   /** Whether a link in Markdown shows as a link here, and not as its address. */
   hasLinks: () => Promise<boolean>
   ui: Pick<EngineInterface['ui'], 'toast' | 'status' | 'open' | 'scroll' | 'copy'>

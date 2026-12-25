@@ -1,8 +1,8 @@
-// The control socket: whoever has it holds the map's address, on this machine
-// and for this user. It is in a folder only the user can enter, so what comes in
+// The control socket: whoever has it is the hub, which serves the page on this
+// machine for this user. It is in a folder only the user can enter, so what comes in
 // on it needs no proof. The browser never gets to it.
 //
-// One line of JSON goes each way: { release: true }, answered { released: true }.
+// Its connections carry lines of JSON (channel.mjs). What is said on them is in hub.mjs.
 //
 // A socket's file outlives a crash, so a dead one has to be cleared away without
 // ever clearing a live one that took its place a moment ago. Hence:
@@ -20,7 +20,6 @@ import { rmdirSync, rmSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { join } from 'node:path'
 
-const REPLY_MS = 2500
 const LEFT_OVER_MS = 60_000
 // What fits in a socket's address with the zero that ssh ends it with. Node may
 // cut a longer path short and say nothing.
@@ -54,34 +53,6 @@ export async function listenAt(server, path) {
   await chmod(path, 0o600)
 }
 
-/** The first line said on a connection: undefined when it closes, null when it is slow. */
-function firstLine(connection) {
-  return new Promise(resolve => {
-    const timer = setTimeout(() => {
-      resolve(null)
-      connection.destroy()
-    }, REPLY_MS)
-    let said = ''
-    connection.setEncoding('utf8')
-    connection.on('error', () => undefined)
-    connection.on('close', () => {
-      clearTimeout(timer)
-      resolve(undefined)
-    })
-    connection.on('data', piece => {
-      said += piece
-      const end = said.indexOf('\n')
-      if (end < 0) return said.length < 1000 || connection.destroy()
-      clearTimeout(timer)
-      try {
-        resolve(JSON.parse(said.slice(0, end)))
-      } catch {
-        connection.destroy()
-      }
-    })
-  })
-}
-
 // Only a refusal is a sign of death: a holder may be stopped, or overrun.
 const isDead = path =>
   new Promise(resolve => {
@@ -110,17 +81,9 @@ async function livingIn(folder) {
   return undefined
 }
 
-/** `onRelease` gives up all that hangs on the address, and then closes this. */
-export function controlSocket({ folder, holder, draft }, onRelease) {
+export function controlSocket({ folder, holder, draft }) {
   let held
   let trying
-
-  async function hear(connection) {
-    const said = await firstLine(connection)
-    if (said?.release !== true) return connection.destroy()
-    await onRelease()
-    connection.end('{"released":true}\n')
-  }
 
   // A session killed on its way to the place leaves its own folder behind.
   async function clearDrafts() {
@@ -138,11 +101,14 @@ export function controlSocket({ folder, holder, draft }, onRelease) {
     /** Whether its file is still there for others to find. */
     isInPlace: () => stat(held.path).then(() => true, () => false),
 
-    /** Takes the socket unless a living session has it. */
-    async take() {
+    /** The path of the socket a living hub has, if there is one. */
+    living: () => livingIn(holder),
+
+    /** Takes the socket unless a living hub has it. */
+    async take(onConnection) {
       if (await livingIn(holder)) return false
       const id = newId()
-      trying = { server: createServer(hear), own: join(folder, `${draft}${id}`), path: join(holder, id) }
+      trying = { server: createServer(onConnection), own: join(folder, `${draft}${id}`), path: join(holder, id) }
       try {
         await mkdir(trying.own, { mode: 0o700 })
         await listenAt(trying.server, join(trying.own, id))
@@ -158,16 +124,6 @@ export function controlSocket({ folder, holder, draft }, onRelease) {
       trying = undefined
       await clearDrafts().catch(() => undefined)
       return true
-    },
-
-    /** Asks the holder to let go. False when it is there and says nothing. */
-    async ask() {
-      const path = await livingIn(holder)
-      if (!path) return true
-      const connection = connect(path, () => connection.write('{"release":true}\n'))
-      const said = await firstLine(connection)
-      connection.destroy()
-      return said !== null
     },
 
     /** At once, so that it can be the last thing a process does. */

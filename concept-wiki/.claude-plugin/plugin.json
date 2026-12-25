@@ -1,6 +1,6 @@
 {
   "name": "concept-wiki",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A concept graph beside the session: ask about a term in its own window, follow links, hover for a recap, review later",
   "types": "./types/index.d.ts",
   "author": {
@@ -23,7 +23,7 @@
     "mapWithSession": {
       "type": "boolean",
       "title": "Start the map with the session",
-      "description": "Serve the browser map whenever a terminal session is open in a project that has concepts, so its bookmark works without /concepts map.",
+      "description": "Put a project that has concepts online on the map's page whenever a terminal session is open in it, without /concepts map. One with none yet goes online when you make its first here. The page is up for as long as such a session is.",
       "default": false
     }
   }

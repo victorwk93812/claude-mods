@@ -25,7 +25,7 @@ const run = (args: string) =>
 function world(on: On, graph: Record<string, object> | null = { mutex: { id: 'mutex', title: 'Mutex', aliases: ['Lock'] } }) {
   const files = new Map<string, string>()
   if (graph) files.set(`${DIR}/graph.json`, JSON.stringify({ version: 1, nodes: graph }))
-  const w = { files, argv: [] as string[], ran: [] as string[][], told: [] as Record<string, unknown>[], toasts: [] as string[], scrolls: 0, answer: 'A lock.', hold: undefined as Promise<void> | undefined }
+  const w = { files, argv: [] as string[], ran: [] as string[][], told: [] as Record<string, unknown>[], toasts: [] as string[], scrolls: 0, isBroken: false, answer: 'A lock.', hold: undefined as Promise<void> | undefined }
   const queue: unknown[] = []
   let wake = () => {}
   const clock = mock.clock(on)
@@ -66,6 +66,7 @@ function world(on: On, graph: Record<string, object> | null = { mutex: { id: 'mu
   })
   on('process.open', (_, e) => {
     w.argv = [...e.argv]
+    if (w.isBroken) throw new Error('no node here')
     return { value: { pid: 1 } }
   })
   on('process.read', async () => {
@@ -112,7 +113,10 @@ test('the reply gives the plain address, and the pane alone the key', async ($, 
   const ui = await $.ui.mount(PANE)
   expect(await ui.find({ type: 'Text', text: `${SHARED}#key=${KEY}` })).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'copy-link' })).toBeDefined()
-  expect(await ui.find({ type: 'Button', key: 'copy-ssh' })).toBeUndefined()
+  // The way over SSH is there too, with the link that works at its far end.
+  expect(await ui.find({ type: 'Text', text: 'ssh -L x' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'copy-ssh' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: `${LOCAL}#key=${KEY}` })).toBeDefined()
   // With no route, the address here and the way to it from elsewhere.
   await print(up())
   expect(await ui.find({ type: 'Text', text: `${LOCAL}#key=${KEY}` })).toBeDefined()
@@ -128,21 +132,57 @@ test('the reply gives the plain address, and the pane alone the key', async ($, 
   await ui.unmount()
 })
 
-test('a session that lost the address says so, and claims it back when asked', async ($, on) => {
+test('a session that is on no page says why, and tries again when asked', async ($, on) => {
   const { w, settle, print } = world(on)
   await $.session.start(start)
   const first = $.command.run(run('map'))
   await settle()
   await print(up())
   await first
-  await print({ address: null })
+  await print({ address: null, note: 'Another version is there.' })
   const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: 'Another version is there.' })).toBeDefined()
   await ui.press({ key: 'claim' })
   await settle()
   expect(w.told).toEqual([{ claim: true }])
   await print(up())
   expect(await ui.find({ type: 'Text', text: LOCAL })).toBeDefined()
   await ui.unmount()
+})
+
+test('a map that is refused is told in the reply, at once', async ($, on) => {
+  const { settle, print } = world(on)
+  await $.session.start(start)
+  const ran = $.command.run(run('map'))
+  await settle()
+  await print({ address: null, note: 'Another version is there.' })
+  expect((await ran).text).toContain('Another version is there.')
+})
+
+test('the pane says whether the service runs, and when to install it again', async ($, on) => {
+  const { settle, print } = world(on)
+  await $.session.start(start)
+  void $.command.run(run('map'))
+  await settle()
+  const ui = await $.ui.mount(PANE)
+  const says = async (part: RegExp) => expect(await ui.find({ type: 'Text', text: part })).toBeDefined()
+  await print(up())
+  await says(/how to keep it up/)
+  await print(up({ service: 'on' }))
+  await says(/service is running, so/)
+  await print(up({ service: 'other' }))
+  await says(/another version than this session/)
+  await ui.unmount()
+})
+
+test('the command for the service is shown and not run', { options: { mapPort: 4750 } }, async ($, on) => {
+  const { w, settle } = world(on)
+  await $.session.start(start)
+  const { text } = await $.command.run(run('map service'))
+  await settle()
+  expect(text).toMatch(/^node \S+\/map\/service\.mjs install --port 4750$/m)
+  expect(w.ran).toEqual([])
+  expect(w.argv).toEqual([])
 })
 
 test('a reset makes the key in a process of its own, and shows the new link', async ($, on) => {
@@ -211,6 +251,51 @@ test('it does not start where there are no concepts', WITH, async ($, on) => {
   await $.session.start(start)
   await settle()
   expect(w.argv).toEqual([])
+})
+
+test('the first concept made in the terminal puts the project online, and later ones start nothing', WITH, async ($, on) => {
+  const { w, settle, push, nodes } = world(on, null)
+  await $.session.start(start)
+  await $.command.run(run('Mutex'))
+  await settle()
+  expect(Object.keys(nodes())).toEqual(['mutex'])
+  expect(w.argv.slice(2)).toEqual([DIR, '4750', '--wait'])
+  // One that has failed is not started again by the next concept.
+  await push({ exit: { code: 1, signal: null } })
+  w.argv = []
+  await $.command.run(run('Semaphore'))
+  await settle()
+  expect(Object.keys(nodes())).toEqual(['mutex', 'semaphore'])
+  expect(w.argv).toEqual([])
+})
+
+test('with the setting off the first concept starts nothing', async ($, on) => {
+  const { w, settle, nodes } = world(on, null)
+  await $.session.start(start)
+  await $.command.run(run('Mutex'))
+  await settle()
+  expect(Object.keys(nodes())).toEqual(['mutex'])
+  expect(w.argv).toEqual([])
+})
+
+test('with the setting on but nobody at the terminal, the first concept starts nothing', WITH, async ($, on) => {
+  const { w, settle, nodes } = world(on, null)
+  await $.session.start({ cwd: '/p', surface: null, isInteractive: false })
+  await $.command.run(run('Mutex'))
+  await settle()
+  expect(Object.keys(nodes())).toEqual(['mutex'])
+  expect(w.argv).toEqual([])
+})
+
+test('a map that cannot start leaves the first concept and its answer alone', WITH, async ($, on) => {
+  const { w, settle, nodes, note } = world(on, null)
+  w.isBroken = true
+  await $.session.start(start)
+  expect((await $.command.run(run('Mutex'))).text).toContain('Mutex')
+  await settle()
+  expect(w.argv).toHaveLength(5)
+  expect(Object.keys(nodes())).toEqual(['mutex'])
+  expect(note('mutex')).toContain('A lock.')
 })
 
 test('it does not start with nobody at the terminal', WITH, async ($, on) => {

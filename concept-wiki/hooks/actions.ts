@@ -60,10 +60,12 @@ async function addConcept(io: Host, want: Opening): Promise<Added> {
   const now = Date.now()
   let id = ''
   let isNew = false
+  let isFirst = false
   // Judged inside the write, so two sessions naming one concept make one node.
   const value = await changeGraph(io, held => {
     const known = findNode(held, want.title)
     isNew = !known
+    isFirst = Object.keys(held.nodes).length === 0
     if (known) {
       id = known.id
       return held
@@ -74,6 +76,8 @@ async function addConcept(io: Host, want: Opening): Promise<Added> {
     return { ...held, nodes: { ...held.nodes, [id]: node } }
   })
   if (isNew) await saveNote(io, id)
+  // As at the start of a session, had there been a concept then.
+  if (isFirst && io.isMapAuto) later(io, () => startMap(io, true))
   const title = nodeOf(value, id)?.title ?? want.title
   const question = want.question?.trim() || (isNew ? `Explain ${title}${want.quote ? ', as it comes up in that passage' : ''}.` : '')
   const quote = question && !isNew && want.quote ? `${want.quote.split('\n').map(l => `> ${l}`).join('\n')}\n\n` : ''
@@ -340,12 +344,12 @@ export async function saveDocs(io: Host): Promise<void> {
   await io.state.docs.set(now => ({ ...now, note: `Saved to .agent-summaries/concept-${held.nodeId}.md` }))
 }
 
-export const NO_MAP: MapInfo = { state: 'off', local: '', tailnet: '', remote: '', ssh: '', sshNote: '', key: '', note: '', error: '' }
+export const NO_MAP: MapInfo = { state: 'off', local: '', tailnet: '', remote: '', ssh: '', sshNote: '', key: '', note: '', service: 'off', error: '' }
 // The same as the state holds, for a hook that waits on a change: what one hook
 // reads of the state is all from one moment.
 let mapNow = NO_MAP
 const waiters = new Set<() => void>()
-const isSettled = () => mapNow.state === 'up' || mapNow.error !== ''
+const isSettled = () => mapNow.state === 'up' || mapNow.state === 'waiting' || mapNow.error !== ''
 
 const MAX_QUESTION = 16 * 1024
 const MAX_BUSY = 3
@@ -362,7 +366,7 @@ type Tell = (value: unknown) => Promise<unknown>
 // How to speak to the map's server, while one runs.
 let server: Tell | undefined
 let isMapUp = false
-// A claim made while the server was still being started.
+// /concepts map, run while the server was still being started.
 let isClaimDue = false
 let busy = 0
 async function setMap(io: Host, value: Partial<MapInfo>): Promise<void> {
@@ -374,7 +378,7 @@ async function setMap(io: Host, value: Partial<MapInfo>): Promise<void> {
   waiters.clear()
 }
 
-/** The map as it stands once it is served or has failed, or after 5 seconds. */
+/** The map as it stands once it is served, or can't be, or after 5 seconds. */
 async function settledMap(io: Host): Promise<MapInfo> {
   const settled = new Promise<void>(resolve => { waiters.add(resolve) })
   const isLate = new Promise<void>(resolve => { io.clock.after(5000, resolve) })
@@ -386,13 +390,15 @@ async function settledMap(io: Host): Promise<MapInfo> {
 export async function showMap(io: Host): Promise<string> {
   await go(io, () => ({ view: 'map' }))
   if (isMapUp && server) {
-    // Asked again even when this session has the address: it looks for a route anew.
+    // Asked again even when this session is on the page: it is put first in its project,
+    // and a route is looked for anew.
     await setMap(io, { state: 'starting' })
     await server({ claim: true }).catch(() => undefined)
   } else if (isMapUp) isClaimDue = true
   else await startMap(io)
   const now = await settledMap(io)
   if (now.error) return `The map isn't running: ${now.error}`
+  if (now.state === 'waiting') return `This project isn't on the map's page: ${now.note}`
   if (now.state !== 'up') return 'The map is starting. Its address will be in the Concepts pane.'
   const there = now.remote === now.local ? '' : `\nThe address there: ${now.remote}`
   const at = now.tailnet || `${now.local}\nFrom another computer, first run: ${now.ssh}${there}${now.sshNote && `\n${now.sshNote}`}`
@@ -406,7 +412,15 @@ export async function resetMap(io: Host): Promise<string> {
   return `Every browser is signed out.\n${await showMap(io)}`
 }
 
-/** Starts the map's server. One that `isWaiting` leaves the port to whoever holds it. */
+/** What a person runs to keep the page up with no session open. Nothing is run here. */
+export function serviceHelp(io: Host): string {
+  if (!io.mapPort) return BAD_PORT
+  const path = `${io.root}/map/service.mjs`
+  const shown = /^[\w./@+-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`
+  return `To keep the map's page up while no session is open, run this in a shell on the machine that runs Claude Code. Run it again after an update of this mod.\n\nnode ${shown} install --port ${io.mapPort}\n\nWith uninstall in place of install, it is undone.`
+}
+
+/** Starts the map's server. One that `isWaiting` leaves a session of version 0.3.0 the address. */
 export async function startMap(io: Host, isWaiting = false): Promise<void> {
   if (isMapUp) return
   if (!io.mapPort) {
@@ -415,7 +429,7 @@ export async function startMap(io: Host, isWaiting = false): Promise<void> {
     return
   }
   isMapUp = true
-  await setMap(io, { state: isWaiting ? 'waiting' : 'starting' })
+  await setMap(io, { state: 'starting' })
   later(io, async () => {
     let error = 'it stopped'
     try {
@@ -456,12 +470,13 @@ const str = (value: unknown): string => (typeof value === 'string' ? value : '')
 /** Acts on one line from the map's server, none of it taken on trust. */
 async function hear(io: Host, line: string, tell: Tell): Promise<void> {
   const said = fieldsOf(JSON.parse(line))
-  if (said.address === null) await setMap(io, { state: 'waiting' })
+  if (said.address === null) await setMap(io, { state: 'waiting', note: str(said.note) })
   const at = fieldsOf(said.address)
   if (str(at.local)) {
     await setMap(io, {
       state: 'up', local: str(at.local), tailnet: str(at.tailnet), remote: str(at.remote), ssh: str(at.ssh),
       sshNote: str(at.sshNote), key: str(at.key), note: str(at.note),
+      service: at.service === 'on' || at.service === 'other' ? at.service : 'off',
     })
   }
   if (str(said.open) && nodeOf(await loadGraph(io), str(said.open))) await openNode(io, str(said.open))

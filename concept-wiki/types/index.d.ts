@@ -51,7 +51,7 @@ export type Review = {
 export type Doc = { nodeId: string | null; text: string; isBusy: boolean; note: string }
 
 export type MapInfo = {
-  /** `waiting`: another session answers at the address, and this one is next. */
+  /** `waiting`: this session is on no page yet, and `note` says why. */
   state: 'off' | 'starting' | 'waiting' | 'up'
   local: string
   /** Its address on the tailnet; empty when no route leads to it. */
@@ -64,6 +64,8 @@ export type MapInfo = {
   /** Signs a browser in. For the pane alone: never in a reply or a log. */
   key: string
   note: string
+  /** Whether the map's service serves the page; `other` when it is of another version. */
+  service: 'off' | 'on' | 'other'
   error: string
 }
 
