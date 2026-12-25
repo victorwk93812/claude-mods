@@ -16,7 +16,7 @@ In a Claude Code terminal session:
 - `/concepts this` uses the text you highlighted
 - `/concepts review` asks a short recall question about concepts that are due
 - `/concepts brief` writes a talk-through of the project
-- `/concepts map` opens a zoomable map in your browser (needs Node)
+- `/concepts map` serves a zoomable map for your browser (needs Node); `/concepts map reset` signs every browser out
 
 Highlighting and hover cards need the fullscreen terminal view. Answers, summaries and concept detection use your normal Claude usage.
 
@@ -24,12 +24,54 @@ Panes are drawn in the terminal, not on claude.ai or a phone, so questions you s
 
 ## The browser map
 
-`/concepts map` shows a link, which works until the session ends. Without the Tailscale setting below it is served on this machine only; if the machine is remote, the pane also gives the `ssh` command that brings the map to your own computer.
+Run `/concepts map` in a project. The Concepts pane then shows two things:
+
+- **An address to bookmark.** It stays the same from one session to the next.
+- **A sign-in link**, which is that address with a key in it. Open it once in each browser you use. The key stays in that browser, and the address alone is enough from then on.
+
+In the map you can:
 
 - Click a concept to read its whole chat. **‹ Graph** or the browser's Back returns to the map.
-- Type a follow-up under the chat. The session answers it on your Claude usage and saves it like any other, and the terminal stays where it was.
-- Click an underlined term to go to that concept. Terms without a page yet are plain text.
-- **Open in terminal** shows the concept in the Concepts pane.
+- Type a follow-up under the chat, and watch the answer as it is written. It is saved like any other, and the terminal stays where it was.
+- Click an underlined term to go to that concept. A dashed term with a **+** has no page yet: clicking it makes one, with the passage it came from.
+- Press **New concept** to start from a title, with a passage and a question if you like.
+- Press **Open in terminal** to show the concept in the Concepts pane.
+
+Answers use your Claude usage, and at most three are written at once.
+
+### From another computer or a phone
+
+The map is served on the machine that runs Claude Code, at `127.0.0.1:4747` only. Set up one of these, once.
+
+**With [Tailscale](https://tailscale.com/kb/1242/tailscale-serve)**, on the machine that runs Claude Code:
+
+```
+sudo tailscale serve --bg --https=8747 http://127.0.0.1:4747
+```
+
+The address is then like `https://machine.example.ts.net:8747/`, on any device in your tailnet. The mod finds this route by itself and never changes your Tailscale settings. It ignores a route opened to the internet with Funnel. To undo it, run `sudo tailscale serve --https=8747 off`.
+
+**With SSH**, in `~/.ssh/config` on your own computer, under the host you connect to:
+
+```
+LocalForward 4747 127.0.0.1:4747
+```
+
+While you are connected, the address is `http://127.0.0.1:4747/`. If your computer already uses that port, write another one first, such as `LocalForward 4748 127.0.0.1:4747`, and change the number in the sign-in link to match.
+
+### Which session answers
+
+The map works only while a session with this mod is open. One session at a time answers at the address, and the page shows its project's name.
+
+- `/concepts map` gives the address to the session you run it in.
+- The session that had it waits, and takes it back when the other one ends.
+- If another program has the port, the map gets an address for that session alone, and the pane says so.
+
+### Who can use it
+
+Anyone who has the key and can reach the address can read your concepts and ask questions on your Claude usage. Without the key, the page shows nothing of yours. If a sign-in link may have got out, run `/concepts map reset`: it makes a new key, and every browser has to sign in again.
+
+On a machine you share, set **Map port** to a port of your own, so you don't meet someone else's map. While none of your sessions is running, another user there could put a page of their own at your port, and a signed-in browser that visits it would give it the key. Don't use the map on a machine whose other users you don't trust.
 
 ## Settings
 
@@ -51,17 +93,18 @@ echo '{"notesSession":"My notes"}' | claude plugin configure concept-wiki@victor
 
 The **Docs** view then shows a **Send to** button once a draft is ready.
 
-**Map on Tailscale** (off by default): also share the browser map on your [tailnet](https://tailscale.com/kb/1136/tailnet), so you can open it on a phone or another computer. Turn it on with `/plugin configure` as above, or from a shell:
+**Map port** (4747): the port of the browser map on this machine, from 1024 to 65535. If you change it, change the Tailscale or SSH setup to match.
+
+**Start the map with the session** (off by default): serve the map whenever a terminal session is open in a project that already has concepts, so the bookmark works without `/concepts map`. If another session has the address, this one waits for it.
+
+From a shell, both values are written as text:
 
 ```
-echo '{"mapOnTailscale":"true"}' | claude plugin configure concept-wiki@victorwk93812-mods --values-stdin
+echo '{"mapPort":"4750","mapWithSession":"true"}' | claude plugin configure concept-wiki@victorwk93812-mods --values-stdin
 ```
-
-`/concepts map` then shows a second link, such as `https://machine.example.ts.net:8747/?t=…`. **Anyone in your tailnet who has that link can read your concepts and ask questions on your Claude usage, until the session ends.** It is never put on the public internet.
-
-- It needs Tailscale running, with MagicDNS and HTTPS on for the tailnet. If the pane says this user may not change Tailscale, run `sudo tailscale set --operator=$USER` once.
-- It uses `tailscale serve` on the first free port from 8747 to 8756, and leaves your other served sites alone. The link goes away with the session.
 
 ## Your data
 
 `.concepts/` holds your questions and the answers, and is ignored by git at first. Delete `.concepts/.gitignore` to commit it, after checking it for anything private.
+
+The browser map's key is in `~/.local/state/concept-wiki/`, or under `$XDG_STATE_HOME` when that is set.

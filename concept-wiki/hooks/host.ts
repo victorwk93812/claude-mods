@@ -14,8 +14,8 @@ export type Host = {
   root: string
   /** The session drafts can be sent to, by name; empty when none is set. */
   notesSession: string
-  /** Whether the map is shared on the person's tailnet too. */
-  isMapShared: boolean
+  /** The browser map's port; 0 when the setting holds none that can be used. */
+  mapPort: number
   /** Whether a link in Markdown shows as a link here, and not as its address. */
   hasLinks: () => Promise<boolean>
   ui: Pick<EngineInterface['ui'], 'toast' | 'status' | 'open' | 'scroll' | 'copy'>

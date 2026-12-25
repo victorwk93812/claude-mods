@@ -13,12 +13,13 @@
   .edge { stroke: var(--line); stroke-width: 1.5; }
   .edge.is-related { stroke-dasharray: 4 5; }
   .node { cursor: pointer; }
-  .node circle { fill: var(--node); }
-  .node.is-unclear circle { fill: var(--unclear); }
-  .node.is-due circle { stroke: var(--due); stroke-width: 4; }
+  .node .hit { fill: transparent; stroke: none; }
+  .node .dot { fill: var(--node); }
+  .node.is-unclear .dot { fill: var(--unclear); }
+  .node.is-due .dot { stroke: var(--due); stroke-width: 4; }
   .node text { fill: var(--ink); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; font-size: 14px; }
   .node:focus-visible { outline: none; }
-  .node:focus-visible circle { stroke: var(--ink); stroke-width: 3; }
+  .node:focus-visible .dot { stroke: var(--ink); stroke-width: 3; }
   .node.is-faded, .edge.is-faded { opacity: .18; }
   header { position: fixed; top: 12px; left: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; pointer-events: none; }
   header > * { pointer-events: auto; }
@@ -54,35 +55,87 @@
   button { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
   button:disabled { opacity: .5; cursor: default; }
   button.term { display: inline; padding: 0; border: 0; background: none; text-decoration: underline; text-align: left; }
+  button.term.is-new { color: inherit; text-decoration: underline dashed var(--soft); }
+  button.term.is-new::after { content: ' +'; color: var(--soft); }
   #ask { display: flex; gap: 8px; align-items: flex-end; padding: 10px 14px; border-top: 1px solid var(--line); }
   textarea { flex: 1; min-width: 0; resize: vertical; font: inherit; font-size: 16px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
   #state { margin: 0; padding: 0 14px 8px; color: var(--soft); }
   #state:empty { display: none; }
   #state.is-error { color: var(--unclear); }
   @media (max-width: 760px) { body { --panel: 100vw; } #chat { border-left: 0; } body.is-reading header, body.is-reading #map { visibility: hidden; } }
-  #said { position: fixed; bottom: 14px; left: 14px; color: var(--soft); }
+  #quote { margin: 0 0 16px; padding-left: 10px; border-left: 3px solid var(--line); color: var(--soft); white-space: pre-line; max-height: 9em; overflow-y: auto; }
+  #quote:empty { display: none; }
+  #live:empty { display: none; }
+  #said { position: fixed; bottom: 14px; left: 14px; right: 14px; color: var(--soft); pointer-events: none; }
+  #gate { position: fixed; inset: 0; display: grid; place-content: center; padding: 24px; background: var(--bg); text-align: center; }
+  #gate[hidden] { display: none; }
+  dialog { width: min(480px, calc(100vw - 24px)); padding: 16px; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  dialog h2 { margin: 0 0 12px; font-size: 20px; }
+  dialog label { display: block; margin: 0 0 12px; }
+  dialog input, dialog textarea { display: block; width: 100%; margin-top: 4px; font-size: 16px; }
+  dialog .row { display: flex; gap: 8px; justify-content: flex-end; }
+  #newState { color: var(--unclear); }
+  #newState:empty { display: none; }
 </style>
 <header>
+  <strong id="project"></strong>
   <input id="find" type="search" placeholder="Find a concept" aria-label="Find a concept">
   <div class="key"><i></i>concept<i class="unclear"></i>still unclear<i class="due"></i>due for review</div>
+  <button id="add" type="button">New concept</button>
 </header>
 <svg id="map" role="group" aria-label="Concept map"><g id="world"><g id="edges"></g><g id="nodes"></g></g></svg>
 <div id="card" hidden></div>
 <div id="said" role="status"></div>
 <section id="chat" aria-labelledby="title" hidden>
   <div id="bar"><button id="back" type="button">‹ Graph</button><button id="terminal" type="button">Open in terminal</button></div>
-  <div id="talk"><h2 id="title" tabindex="-1"></h2><p id="summary"></p><div id="turns"></div></div>
+  <div id="talk"><h2 id="title" tabindex="-1"></h2><p id="summary"></p><p id="quote"></p><div id="turns"></div><div id="live" class="turn"></div></div>
   <p id="state" role="status"></p>
   <form id="ask"><textarea id="question" rows="2" maxlength="4000" aria-label="Your question"></textarea><button id="send">Ask</button></form>
 </section>
+<dialog id="new" aria-labelledby="newTitle">
+  <h2 id="newTitle">New concept</h2>
+  <form id="make">
+    <label>Title <input id="makeTitle" maxlength="80" required autocomplete="off"></label>
+    <label>Passage it comes from, if any <textarea id="makeQuote" rows="3" maxlength="4000"></textarea></label>
+    <label>Question, if any <textarea id="makeQuestion" rows="2" maxlength="4000"></textarea></label>
+    <p id="newState" role="status"></p>
+    <div class="row"><button id="cancel" type="button">Cancel</button><button id="create">Create</button></div>
+  </form>
+</dialog>
+<div id="gate" hidden>This browser isn't signed in. Run /concepts map in Claude Code, and open the sign-in link from its Concepts pane here.</div>
 <script nonce="__NONCE__">
 /* __SHARED__ */
-const token = new URLSearchParams(location.search).get('t')
 const SVG = 'http://www.w3.org/2000/svg'
+const STORE = 'concepts-key'
+const LOST = 'No session answers here now. Open one in your project, or run /concepts map in it.'
+const SIGNED_OUT = 'This browser is signed out.'
 const $ = id => document.getElementById(id)
+
+// The key, kept in this browser alone. Another tab may have a newer one.
+let key = ''
+const storedKey = () => {
+  try { return localStorage.getItem(STORE) ?? '' } catch { return key }
+}
+function keepKey(value) {
+  key = value
+  try { value ? localStorage.setItem(STORE, value) : localStorage.removeItem(STORE) } catch {}
+}
+/** Takes a key out of the address at once, so that it stays in no history. */
+function takeKey() {
+  const given = /^#key=(.*)$/.exec(location.hash)?.[1]
+  if (given === undefined) return false
+  history.replaceState(null, '', location.pathname)
+  if (/^[\w-]{43}$/.test(given)) keepKey(given)
+  return true
+}
+takeKey()
+
 const svg = $('map'), world = $('world'), card = $('card')
-const headers = { 'x-concepts-token': token }
-let nodes = new Map(), edges = [], view = { x: innerWidth / 2, y: innerHeight / 2, k: 1 }, heat = 0, last = ''
+const middle = () => ({ x: innerWidth / 2, y: innerHeight / 2, k: 1 })
+let nodes = new Map(), edges = [], view = middle(), heat = 0, last = ''
+// Which server answered last, and its project. Every request but /data names the
+// server it is meant for, and another one refuses it.
+let run = '', place = '', loads = 0, movedUntil = 0
 
 const make = (tag, parent, name) => {
   const el = document.createElementNS(SVG, tag)
@@ -91,20 +144,84 @@ const make = (tag, parent, name) => {
   return el
 }
 
-async function load() {
-  let raw
+/** A request with the key. Gives { reply } when it went well, else { failed } in words. */
+async function call(path, body, method = body ? 'POST' : 'GET') {
+  const used = key
+  let reply
   try {
-    const reply = await fetch('/data', { headers })
-    if (!reply.ok) throw new Error()
-    raw = await reply.text()
-    $('said').textContent = ''
+    reply = await fetch(path, {
+      method,
+      headers: { 'x-concepts-token': used, 'x-concepts-run': run },
+      body: body && JSON.stringify(body),
+    })
   } catch {
-    $('said').textContent = 'Lost the session. Run /concepts map again for a new link.'
+    return { failed: LOST }
+  }
+  if (reply.ok) return { reply }
+  if (reply.status === 401) {
+    // Only the key that was refused is forgotten.
+    if (used === key) {
+      const other = storedKey()
+      if (other !== used) key = other
+      else keepKey('')
+    }
+    if (!key) lock()
+    return { failed: SIGNED_OUT }
+  }
+  if (reply.status === 412) load()
+  // A proxy in front answers for itself when no session is there.
+  return { failed: reply.status === 502 || reply.status === 504 ? LOST : await reply.text().catch(() => LOST) }
+}
+
+/** Without a key nothing of a project stays on the page. */
+function lock() {
+  $('gate').hidden = false
+  leave()
+  run = place = ''
+}
+
+/** Drops all that belongs to the project shown, what is half typed included. */
+function leave() {
+  last = ''
+  nodes = new Map()
+  edges = []
+  view = middle()
+  $('edges').replaceChildren()
+  $('nodes').replaceChildren()
+  $('project').textContent = ''
+  document.title = 'Concept map'
+  card.hidden = true
+  closeNew()
+  if (location.hash) history.replaceState(null, '', location.pathname)
+  showChat()
+}
+
+async function load() {
+  const turn = ++loads
+  key ||= storedKey()
+  if (!key) return lock()
+  const { reply, failed } = await call('/data')
+  const raw = reply && (await reply.text().catch(() => ''))
+  if (turn !== loads) return
+  if (!raw) {
+    $('said').textContent = failed ?? LOST
     return
   }
+  $('gate').hidden = true
+  const now = JSON.parse(raw)
+  const isMoved = place !== '' && now.place !== place
+  if (isMoved) leave()
+  run = now.run
+  place = now.place
+  $('project').textContent = now.project
+  document.title = `${now.project} · concepts`
+  if (isMoved) movedUntil = Date.now() + 10_000
+  $('said').textContent = Date.now() < movedUntil
+    ? `This address now shows ${now.project}.`
+    : now.nodes.length ? '' : 'No concepts yet. Ask about one in your session, or press New concept.'
   if (raw === last) return
   last = raw
-  const found = JSON.parse(raw)
+  const found = now.nodes
   const kept = new Map()
   found.forEach((data, i) => {
     const old = nodes.get(data.id), near = nodes.get(data.parent)
@@ -129,7 +246,6 @@ async function load() {
   for (const { data } of nodes.values()) if (data.parent) join(data.parent, data.id, false)
   for (const { data } of nodes.values()) for (const id of data.related ?? []) join(data.id, id, true)
   for (const node of nodes.values()) drawNode(node)
-  if (!found.length) $('said').textContent = 'No concepts yet. Ask about one in your session and it appears here.'
   const isStill = heat <= .02
   heat = 1
   search()
@@ -145,15 +261,17 @@ function drawNode(node) {
   g.setAttribute('role', 'button')
   g.setAttribute('aria-label', data.title)
   const r = 8 + Math.min(10, (data.questions || 0) * 1.5)
-  make('circle', g).setAttribute('r', r)
+  make('circle', g, 'hit').setAttribute('r', r + 12)
+  make('circle', g, 'dot').setAttribute('r', r)
   const label = make('text', g)
   label.setAttribute('x', r + 6)
   label.setAttribute('y', 5)
   label.textContent = data.title
   node.el = g
-  g.addEventListener('pointerenter', () => show(node))
+  // A finger has no hover, and its card would stay behind.
+  g.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && !fingers.size) show(node) })
   g.addEventListener('pointerleave', () => { card.hidden = true })
-  g.addEventListener('focus', () => show(node))
+  g.addEventListener('focus', () => { if (g.matches(':focus-visible')) show(node) })
   g.addEventListener('blur', () => { card.hidden = true })
   g.addEventListener('keydown', e => { if (e.key === 'Enter') openChat(data.id) })
 }
@@ -182,7 +300,7 @@ const openChat = id => { location.hash = encodeURIComponent(id) }
 const openId = () => {
   try { return decodeURIComponent(location.hash.slice(1)) } catch { return '' }
 }
-let shown = null, drawn = '', asked = 0, isSending = false, sent = ''
+let shown = null, chat = null, drawn = '', written = '', asked = 0, isSending = false, isMaking = false, sent = ''
 
 // The id a [[Term]] names, found as findNode in hooks/graph.ts finds it.
 function idOf(term) {
@@ -193,7 +311,8 @@ function idOf(term) {
 }
 const pressTerm = term => {
   const id = idOf(term)
-  return id && (() => openChat(id))
+  if (id) return { press: () => openChat(id) }
+  return slug(term) ? { press: () => create({ title: term, parent: shown }, tell), isNew: true } : undefined
 }
 
 function tell(text, isError = false) {
@@ -210,13 +329,21 @@ function showChat() {
   if (node) {
     $('title').textContent = node.data.title
     $('summary').textContent = node.data.summary
+    $('quote').textContent = node.data.quote
     $('question').placeholder = `Ask about ${node.data.title}`
   }
-  if (id === shown) return
+  if (id === shown) {
+    if (chat) keepPlace(() => drawTurns(chat.turns))
+    return
+  }
   shown = id
+  chat = null
   drawn = ''
+  asked++
+  clearTimeout(waiting)
   card.hidden = true
   $('turns').replaceChildren()
+  drawLive('')
   $('question').value = sent = ''
   tell('')
   if (!id) return
@@ -225,40 +352,57 @@ function showChat() {
 }
 
 let waiting = 0
+/** Leaves a message standing for a while before the next look. */
+function pause() {
+  asked++
+  clearTimeout(waiting)
+  waiting = setTimeout(loadChat, 4000)
+}
+
 async function loadChat() {
   clearTimeout(waiting)
   const id = shown, turn = ++asked
   if (!id) return
-  let chat = null
-  try {
-    const reply = await fetch(`/chat?id=${encodeURIComponent(id)}`, { headers })
-    if (reply.ok) chat = await reply.json()
-  } catch {}
+  const { reply, failed } = await call(`/chat?id=${encodeURIComponent(id)}&have=${chat?.version ?? ''}`)
+  const got = reply && (await reply.json().catch(() => null))
   // Something newer was asked for while this was on its way.
   if (turn !== asked) return
-  const isBusy = chat?.state === 'asked' || chat?.state === 'answering'
-  if (!chat) tell('Lost the session. Run /concepts map again for a new link.', true)
-  else {
-    drawTurns(chat.turns)
-    if (isBusy) tell(chat.state === 'asked' ? 'Sending your question…' : 'Claude is answering…')
-    else if (chat.state === 'failed') {
-      tell(`No answer: ${chat.reason}`, true)
-      // A question that never reached the chat goes back in its box.
-      const isKept = chat.turns.some(one => one.role === 'user' && one.text === sent)
-      if (sent && !isKept && !$('question').value) $('question').value = sent
-      sent = ''
-    }
-    else tell('')
+  if (!got) {
+    tell(failed ?? LOST, true)
+    waiting = setTimeout(loadChat, 4000)
+    return
   }
+  const isFirst = !chat
+  chat = { ...got, turns: got.turns ?? chat?.turns ?? [] }
+  const isBusy = got.state === 'asked' || got.state === 'answering'
+  keepPlace(() => {
+    drawTurns(chat.turns)
+    drawLive(got.partial)
+  }, isFirst)
+  if (isBusy) tell(got.state === 'asked' ? 'Sending your question…' : 'Claude is answering…')
+  else if (got.state === 'failed') {
+    tell(`No answer: ${got.reason}`, true)
+    // A question that never reached the chat goes back in its box.
+    const isKept = chat.turns.some(one => one.role === 'user' && one.text === sent)
+    if (sent && !isKept && !$('question').value) $('question').value = sent
+    sent = ''
+  } else tell('')
   $('send').disabled = isBusy || isSending
-  waiting = setTimeout(loadChat, isBusy ? 1000 : 4000)
+  waiting = setTimeout(loadChat, isBusy ? 500 : 4000)
+}
+
+/** Redraws without moving the reader, unless they are at the end and follow it. */
+function keepPlace(change, isFirst = false) {
+  const talk = $('talk'), top = talk.scrollTop
+  const isAtEnd = !isFirst && talk.scrollHeight - top - talk.clientHeight < 40
+  change()
+  talk.scrollTop = isAtEnd ? talk.scrollHeight : top
 }
 
 function drawTurns(turns) {
-  // The graph's names decide which terms are links, so they count as a change.
+  // The graph's names decide what a term's press does, so they count as a change.
   const now = JSON.stringify([turns, [...nodes.values()].map(n => [n.data.title, n.data.aliases])])
   if (now === drawn) return
-  const isFirst = drawn === '', before = $('turns').childElementCount
   drawn = now
   $('turns').replaceChildren(...turns.map(({ role, kind, text }) => {
     const el = document.createElement('div')
@@ -273,7 +417,16 @@ function drawTurns(turns) {
     return el
   }))
   if (!turns.length) $('turns').textContent = 'Nothing asked here yet.'
-  if (!isFirst && turns.length > before) $('turns').lastElementChild.scrollIntoView({ block: 'start' })
+}
+
+/** The reply as far as it is written. Its terms can be pressed once it is saved. */
+function drawLive(partial) {
+  const text = partial.replace(/\[\[[^\]\n]*\]?$/, '')
+  if (text === written) return
+  written = text
+  let parts
+  try { parts = renderMarkdown(text, document, () => undefined) } catch { parts = [text] }
+  $('live').replaceChildren(...parts)
 }
 
 async function send() {
@@ -284,35 +437,68 @@ async function send() {
   clearTimeout(waiting)
   $('send').disabled = true
   tell('Sending your question…')
-  let failed = ''
-  try {
-    const reply = await fetch('/ask', { method: 'POST', headers, body: JSON.stringify({ id, question }) })
-    if (!reply.ok) failed = await reply.text()
-  } catch {
-    failed = 'Lost the session. Run /concepts map again for a new link.'
-  }
+  const { failed } = await call('/ask', { id, question })
   isSending = false
   if (shown !== id) return
   $('send').disabled = false
   if (failed) {
     tell(failed, true)
-    waiting = setTimeout(loadChat, 4000)
+    pause()
     return
   }
   sent = question
   $('question').value = ''
+  $('talk').scrollTop = $('talk').scrollHeight
   loadChat()
 }
 
+/** Has the session make a concept, or find the one so named, and goes there. */
+async function create(fields, report) {
+  if (isMaking) return
+  isMaking = true
+  const from = place
+  report(`Making "${fields.title}"…`)
+  const { reply, failed } = await call('/new', fields)
+  const id = reply && (await reply.json().catch(() => ({}))).id
+  isMaking = false
+  // The page has moved on to another project, and this belongs to the last one.
+  if (place !== from) return
+  if (!id) {
+    report(failed ?? LOST, true)
+    if (shown) pause()
+    return
+  }
+  closeNew()
+  await load()
+  if (place !== from) return
+  if (id === shown) loadChat()
+  else openChat(id)
+}
+
+function closeNew() {
+  $('new').close()
+  for (const id of ['makeTitle', 'makeQuote', 'makeQuestion']) $(id).value = ''
+  $('newState').textContent = ''
+}
+
+$('add').addEventListener('click', () => $('new').showModal())
+$('cancel').addEventListener('click', closeNew)
+$('make').addEventListener('submit', e => {
+  e.preventDefault()
+  const [title, quote, question] = ['makeTitle', 'makeQuote', 'makeQuestion'].map(id => $(id).value.trim())
+  const id = idOf(title)
+  if (id && !question) {
+    closeNew()
+    openChat(id)
+  } else create({ title, quote, question }, text => { $('newState').textContent = text })
+})
 $('back').addEventListener('click', () => { location.hash = '' })
 $('terminal').addEventListener('click', async () => {
-  const { data } = nodes.get(shown)
-  const reply = await fetch(`/open?id=${encodeURIComponent(data.id)}`, { method: 'POST', headers }).catch(() => null)
-  if (shown !== data.id) return
-  asked++
-  clearTimeout(waiting)
-  waiting = setTimeout(loadChat, 4000)
-  tell(reply?.ok ? `Opened "${data.title}" in your terminal.` : 'Could not reach the session.', !reply?.ok)
+  const id = shown, { title } = nodes.get(id).data
+  const { failed } = await call(`/open?id=${encodeURIComponent(id)}`, undefined, 'POST')
+  if (shown !== id) return
+  pause()
+  tell(failed ?? `Opened "${title}" in your terminal.`, !!failed)
 })
 $('ask').addEventListener('submit', e => { e.preventDefault(); send() })
 $('question').addEventListener('keydown', e => {
@@ -320,8 +506,13 @@ $('question').addEventListener('keydown', e => {
   e.preventDefault()
   send()
 })
-addEventListener('hashchange', showChat)
+addEventListener('hashchange', () => {
+  if (takeKey()) load()
+  showChat()
+})
 
+// Every finger or mouse button down, where it is; and the node or the ground one holds.
+const fingers = new Map()
 let held = null
 function step() {
   const all = [...nodes.values()]
@@ -361,16 +552,39 @@ function draw() {
   }
 }
 
+const LIMIT = { min: .2, max: 4 }
+/** Moves what is under `from` to `to`, `by` times as large. */
+function zoom(from, to, by) {
+  const k = Math.max(LIMIT.min, Math.min(LIMIT.max, view.k * by))
+  view.x = to.x - (from.x - view.x) * k / view.k
+  view.y = to.y - (from.y - view.y) * k / view.k
+  view.k = k
+  draw()
+}
+const between = ([a, b]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, far: Math.hypot(a.x - b.x, a.y - b.y) || 1 })
+const firstTwo = () => [...fingers.values()].slice(0, 2)
+
 svg.addEventListener('pointerdown', e => {
-  const node = [...nodes.values()].find(n => n.el.contains(e.target))
-  held = { node, x: e.clientX, y: e.clientY, moved: 0 }
+  card.hidden = true
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY })
   svg.setPointerCapture(e.pointerId)
+  // A second finger makes it a pinch, which is no tap however it ends.
+  held = fingers.size > 1
+    ? { node: null, moved: Infinity }
+    : { node: [...nodes.values()].find(n => n.el.contains(e.target)), moved: 0 }
   svg.classList.add('is-moving')
 })
 svg.addEventListener('pointermove', e => {
-  if (!held) return
-  const dx = e.clientX - held.x, dy = e.clientY - held.y
-  held.x = e.clientX; held.y = e.clientY; held.moved += Math.hypot(dx, dy)
+  const finger = fingers.get(e.pointerId)
+  if (!finger) return
+  const before = firstTwo().map(one => ({ ...one }))
+  const dx = e.clientX - finger.x, dy = e.clientY - finger.y
+  finger.x = e.clientX; finger.y = e.clientY
+  if (before.length > 1) {
+    const from = between(before), to = between(firstTwo())
+    return zoom(from, to, to.far / from.far)
+  }
+  held.moved += Math.hypot(dx, dy)
   if (held.node) {
     held.node.x += dx / view.k; held.node.y += dy / view.k
     const cold = heat <= .02
@@ -378,20 +592,18 @@ svg.addEventListener('pointermove', e => {
     if (cold) requestAnimationFrame(step)
   } else { view.x += dx; view.y += dy; draw() }
 })
-const drop = isClick => {
-  if (isClick && held?.node && held.moved < 5) openChat(held.node.data.id)
+const drop = isClick => e => {
+  if (!fingers.delete(e.pointerId) || fingers.size) return
+  if (isClick && held.node && held.moved < 8) openChat(held.node.data.id)
   held = null
   svg.classList.remove('is-moving')
 }
-svg.addEventListener('pointerup', () => drop(true))
-svg.addEventListener('pointercancel', () => drop(false))
+svg.addEventListener('pointerup', drop(true))
+svg.addEventListener('pointercancel', drop(false))
 svg.addEventListener('wheel', e => {
   e.preventDefault()
-  const k = Math.max(.2, Math.min(4, view.k * Math.exp(-e.deltaY * .0015)))
-  view.x = e.clientX - (e.clientX - view.x) * k / view.k
-  view.y = e.clientY - (e.clientY - view.y) * k / view.k
-  view.k = k
-  draw()
+  const at = { x: e.clientX, y: e.clientY }
+  zoom(at, at, Math.exp(-e.deltaY * .0015))
 }, { passive: false })
 
 function search() {

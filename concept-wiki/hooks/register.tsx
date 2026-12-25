@@ -4,7 +4,7 @@ import type { Elements, EngineInterface, Register } from 'claude-code'
 import type { Doc } from '../types'
 import type { Host } from './host'
 import * as act from './actions'
-import { NO_MAP } from './actions'
+import { NO_MAP, portOf } from './actions'
 import { detect, looksConceptual, splitQuote } from './ask'
 import { plainTerms } from './graph'
 import { folder, loadGraph } from './store'
@@ -39,10 +39,10 @@ const docs = atom({ plugin: 'concept-wiki', key: 'docs' } as const, NO_DOC, { sh
 const map = atom(
   { plugin: 'concept-wiki', key: 'map' } as const,
   NO_MAP,
-  { shape: 'map-2' },
+  { shape: 'map-3' },
 )
 
-const HELP = 'Use /concepts, /concepts <term>, /concepts this (what you highlighted), map, review or brief.'
+const HELP = 'Use /concepts, /concepts <term>, /concepts this (what you highlighted), map, map reset, review or brief.'
 
 const LINKING = ['iTerm.app', 'WezTerm', 'ghostty', 'vscode', 'Hyper', 'zed']
 const flat = (text: string) => text.replace(/\s+/g, ' ')
@@ -51,11 +51,11 @@ const flat = (text: string) => text.replace(/\s+/g, ' ')
  * Binds the engine calls the other files make. Declared here, each spelled in
  * full, so the engine can read what this mod does off its source.
  */
-function hostOf($: EngineInterface, notesSession: string, isMapShared = false): Host {
+function hostOf($: EngineInterface, notesSession: string, mapPort: number): Host {
   return {
     root: $.plugin.root,
     notesSession,
-    isMapShared,
+    mapPort,
     hasLinks: async () => {
       if ((await $.session.surface()) !== 'terminal') return true
       const forced = await $.env.get('FORCE_HYPERLINK')
@@ -116,10 +116,10 @@ function hostOf($: EngineInterface, notesSession: string, isMapShared = false): 
 
 export const register: Register = (on, options) => {
   const notesSession = typeof options.notesSession === 'string' ? options.notesSession.trim() : ''
-  const isMapShared = options.mapOnTailscale === true
+  const mapPort = portOf(options.mapPort)
 
   on('session.start', async ($, e, next) => {
-    const io = hostOf($, notesSession)
+    const io = hostOf($, notesSession, mapPort)
     await $.command.register({
       name: 'concepts',
       description: 'Open your concept graph, or one concept in its own window',
@@ -133,13 +133,16 @@ export const register: Register = (on, options) => {
     await io.state.docs.set(held => ({ ...held, isBusy: false }))
     await io.state.map.set(() => NO_MAP)
     await act.go(io, now => (now.view === 'map' || now.view === 'review' ? { view: 'graph' } : {}))
-    if (await $.fs.exists(await folder(io))) await loadGraph(io)
+    if (await $.fs.exists(await folder(io))) {
+      await loadGraph(io)
+      if (options.mapWithSession === true && e.isInteractive && e.surface === 'terminal') await act.startMap(io, true)
+    }
 
     return next(e)
   }).catch(($, e, next) => next(e))
 
   on('command.run', { command: 'concepts' }, async ($, e) => {
-    const io = hostOf($, notesSession, isMapShared)
+    const io = hostOf($, notesSession, mapPort)
     const args = e.args.trim()
     // Before anything else asks: the highlight goes once this command has run.
     const picked = args === 'this' ? (await $.ui.selection())?.text.trim() : undefined
@@ -158,8 +161,10 @@ export const register: Register = (on, options) => {
       })
       return { text: `Opened "${title}".`, isTextDisplayOnly: true }
     }
-    if (args === 'map') await act.showMap(io)
-    else if (args === 'review') act.later(io, () => act.startReview(io))
+    if (args === 'map' || args === 'map reset') {
+      return { text: await (args === 'map' ? act.showMap(io) : act.resetMap(io)), isTextDisplayOnly: true }
+    }
+    if (args === 'review') act.later(io, () => act.startReview(io))
     else if (args === 'brief') await act.showBrief(io)
     else if (args) await act.openConcept(io, { title: args })
     else await act.go(io, () => ({ view: 'graph' }))
@@ -169,7 +174,7 @@ export const register: Register = (on, options) => {
 
   // Any failure here must let the prompt through as typed.
   on('prompt.submit', async ($, e, next) => {
-    const io = hostOf($, notesSession)
+    const io = hostOf($, notesSession, mapPort)
     // The pane draws only in this terminal: a prompt from the web or phone stays in the main chat.
     if (e.origin.kind !== 'composer' || e.command || e.isMeta || e.attachments?.length) return next(e)
     if ((await io.state.ui.get()).isMuted) return next(e)
@@ -212,5 +217,5 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'Pane', requestId: 'concepts' }, ($, e) =>
     // Every element the views use is in each surface's table.
-    drawPane(hostOf($, notesSession, isMapShared), e, $.ui.resolve(e) as Elements['terminal']))
+    drawPane(hostOf($, notesSession, mapPort), e, $.ui.resolve(e) as Elements['terminal']))
 }

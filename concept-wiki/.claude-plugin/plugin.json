@@ -1,6 +1,6 @@
 {
   "name": "concept-wiki",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A concept graph beside the session: ask about a term in its own window, follow links, hover for a recap, review later",
   "types": "./types/index.d.ts",
   "author": {
@@ -14,10 +14,16 @@
       "description": "Name of the Claude Code session that files finished concept drafts, as /concepts sends them. Leave empty to only save drafts to a file.",
       "default": ""
     },
-    "mapOnTailscale": {
+    "mapPort": {
+      "type": "number",
+      "title": "Map port",
+      "description": "The port on this machine that the browser map answers at, from 1024 to 65535. On a shared machine, pick one of your own.",
+      "default": 4747
+    },
+    "mapWithSession": {
       "type": "boolean",
-      "title": "Map on Tailscale",
-      "description": "Also share the browser map on your tailnet, over HTTPS, while a session has it open. Anyone in the tailnet who has the link can read your concepts and ask questions on your Claude usage.",
+      "title": "Start the map with the session",
+      "description": "Serve the browser map whenever a terminal session is open in a project that has concepts, so its bookmark works without /concepts map.",
       "default": false
     }
   }

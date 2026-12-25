@@ -1,39 +1,49 @@
 // Serves the concept map on 127.0.0.1, for as long as its parent runs.
-//   node server.mjs <.concepts folder> [--tailnet]
-// Prints one JSON object to a line: { url, ssh } once up, { tailnet: { url, note } }
-// as that changes, { open: id } to show a concept in the terminal, and
-// { ask: { id, question } }. Reads { id, state, reason } lines about each ask.
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+//   node server.mjs <.concepts folder> <port> [--wait]
+// With --wait it takes the port only once it is free, else it claims it at once.
+//
+// Prints one JSON object to a line:
+//   { address: { local, tailnet, ssh, key, note } } while served, { address: null } while waiting
+//   { open: id }                                    show a concept in the terminal
+//   { ask: { id, question } }
+//   { make: { job, title, quote, question, parent } }
+// and reads:
+//   { claim: true }
+//   { id, state, reason, text }                     how an answer is going
+//   { made: { job, id, isAsking, reason } }
+import { createHash, randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { createServer } from 'node:http'
 import { hostname } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join, resolve as absolute } from 'node:path'
 import { createInterface } from 'node:readline'
 
-import { publish } from './tailnet.mjs'
+import { holdAddress } from './address.mjs'
+import { ensureKey, isSame, readKey } from './key.mjs'
 import { slug } from './text.mjs'
 
-const [folder, flag] = process.argv.slice(2)
-const WANTED_PORT = 4747
+const [folder, port, flag] = process.argv.slice(2)
 const MAX_BODY = 16 * 1024
+const MAX_BUSY = 3
 const HEARD_MS = 10_000
 const ANSWER_MS = 10 * 60_000
-const token = randomBytes(24).toString('base64url')
+const TOO_MANY = `${MAX_BUSY} answers are being written already. Wait for one to finish.`
+
+// A page that is open while another session takes the address over goes by these:
+// `run` is this server, `place` its project, whose name two projects may share.
+const run = randomBytes(12).toString('base64url')
+const home = dirname(absolute(folder))
+const place = createHash('sha256').update(home).digest('base64url').slice(0, 16)
+const project = basename(home)
+
 const beside = name => readFile(new URL(name, import.meta.url), 'utf8')
 const shared = (await beside('./text.mjs')).replace(/^export /gm, '')
 const page = (await beside('./index.html')).replace('/* __SHARED__ */', () => shared)
 const say = value => process.stdout.write(`${JSON.stringify(value)}\n`)
-
-const isToken = given => {
-  const a = Buffer.from(String(given ?? ''))
-  const b = Buffer.from(token)
-  return a.length === b.length && timingSafeEqual(a, b)
+const fail = error => {
+  console.error(error.message)
+  process.exit(1)
 }
-
-// A page elsewhere can point its own name at 127.0.0.1; its Host gives it away.
-let tailnetHost = ''
-const isKnownHost = host =>
-  /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host ?? '') || (tailnetHost !== '' && host === tailnetHost)
+let key = await ensureKey().catch(fail)
 
 const text = value => (typeof value === 'string' ? value : '')
 const strings = value => (Array.isArray(value) ? value.filter(one => typeof one === 'string') : [])
@@ -65,6 +75,7 @@ async function graph() {
       visited: number(node.visited),
       questions: number(node.questions),
       lastQuestion: text(node.lastQuestion),
+      quote: text(node.quote),
       due: node.review && typeof node.review === 'object' ? number(node.review.due) : null,
     })
   }
@@ -92,24 +103,59 @@ async function turns(id) {
 const asks = new Map()
 const isUnderWay = ask => ask?.state === 'asked' || ask?.state === 'answering'
 
-function setAsk(id, state, reason = '') {
+// `partial` is the reply as far as it is written. It is kept here alone.
+function setAsk(id, state, reason = '', partial = '') {
   clearTimeout(asks.get(id)?.timer)
-  const ask = { state, reason }
+  const ask = { state, reason, partial }
   const giveUp = (ms, why) => {
     ask.timer = setTimeout(() => setAsk(id, 'failed', why), ms)
     ask.timer.unref()
   }
   if (state === 'asked') giveUp(HEARD_MS, 'The session did not take the question.')
-  if (state === 'answering') giveUp(ANSWER_MS, 'No answer came within 10 minutes.')
+  if (state === 'answering') giveUp(ANSWER_MS, 'Nothing was heard for 10 minutes.')
   asks.set(id, ask)
+}
+
+// Concepts asked for and not yet made: what to do with each one's outcome.
+const jobs = new Map()
+const isFull = () => jobs.size + [...asks.values()].filter(isUnderWay).length >= MAX_BUSY
+
+/** Has the session make a concept, or find it. Resolves { id } or { reason }. */
+function make(wanted) {
+  const job = randomBytes(9).toString('base64url')
+  return new Promise(resolve => {
+    const timer = setTimeout(() => jobs.get(job)({ reason: 'The session did not take it.' }), HEARD_MS)
+    jobs.set(job, outcome => {
+      clearTimeout(timer)
+      jobs.delete(job)
+      resolve(outcome)
+    })
+    say({ make: { job, ...wanted } })
+  })
+}
+
+async function claim() {
+  key = await ensureKey().catch(fail)
+  address.claim()
+}
+
+function hear(said) {
+  if (said.claim === true) return claim()
+  if (said.made) {
+    const { job, id, isAsking, reason } = said.made
+    if (isAsking === true && text(id)) setAsk(id, 'asked')
+    return jobs.get(job)?.(text(id) ? { id } : { reason: text(reason).slice(0, 300) || 'It could not be made.' })
+  }
+  const { id, state, reason } = said
+  if (!asks.has(id) || !['answering', 'saved', 'failed'].includes(state)) return
+  setAsk(id, state, text(reason).slice(0, 300), state === 'answering' ? text(said.text) : '')
 }
 
 const orders = createInterface({ input: process.stdin })
 orders.on('close', () => process.exit(0))
 orders.on('line', line => {
   try {
-    const { id, state, reason } = JSON.parse(line)
-    if (asks.has(id) && ['answering', 'saved', 'failed'].includes(state)) setAsk(id, state, text(reason).slice(0, 300))
+    hear(JSON.parse(line))
   } catch {
     // Not a line this server knows.
   }
@@ -132,92 +178,116 @@ function body(request) {
   })
 }
 
-function question(raw) {
+function fieldsOf(raw) {
   try {
-    const { id, question } = JSON.parse(raw)
-    return { id: text(id), question: text(question).trim() }
+    const value = JSON.parse(raw)
+    return value && typeof value === 'object' ? value : {}
   } catch {
-    return { id: '', question: '' }
+    return {}
   }
 }
 
-const server = createServer(async (request, response) => {
-  const reply = (status, type, body, more = {}) =>
-    response
-      .writeHead(status, {
-        'content-type': type,
-        'cache-control': 'no-store',
-        'referrer-policy': 'no-referrer',
-        'x-content-type-options': 'nosniff',
-        ...more,
-      })
-      .end(body)
-  try {
-    if (!isKnownHost(request.headers.host) || 'tailscale-funnel-request' in request.headers) return reply(403, 'text/plain', 'forbidden')
-    const url = new URL(request.url, 'http://127.0.0.1')
-    if (request.method === 'GET' && url.pathname === '/') {
-      if (!isToken(url.searchParams.get('t'))) return reply(403, 'text/plain', 'Open the link from the Concepts pane.')
-      const nonce = randomBytes(16).toString('base64')
-      return reply(200, 'text/html; charset=utf-8', page.replaceAll('__NONCE__', nonce), {
-        'content-security-policy': `default-src 'none'; connect-src 'self'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
-      })
-    }
-    // A header another site can't set without asking, which nothing here allows.
-    if (!isToken(request.headers['x-concepts-token'])) return reply(403, 'text/plain', 'forbidden')
-    const json = (status, value) => reply(status, 'application/json', JSON.stringify(value))
-    const missing = () => reply(404, 'text/plain', 'no such concept')
-    if (request.method === 'GET' && url.pathname === '/data') return json(200, [...(await graph()).values()])
-    if (request.method === 'GET' && url.pathname === '/chat') {
-      const id = url.searchParams.get('id') ?? ''
-      if (!(await graph()).has(id)) return missing()
-      // Before the note is read, so an answer called saved is in what follows.
-      const { state = '', reason = '' } = asks.get(id) ?? {}
-      return json(200, { turns: await turns(id), state, reason })
-    }
-    if (request.method === 'POST' && url.pathname === '/open') {
-      const id = url.searchParams.get('id') ?? ''
-      if (!(await graph()).has(id)) return missing()
-      say({ open: id })
-      return reply(204, 'text/plain', '')
-    }
-    if (request.method === 'POST' && url.pathname === '/ask') {
-      const raw = await body(request)
-      if (raw === undefined) return reply(413, 'text/plain', 'That question is too long.', { connection: 'close' })
-      const asked = question(raw)
-      if (!(await graph()).has(asked.id)) return missing()
-      if (!asked.question) return reply(400, 'text/plain', 'Write a question first.')
-      if (isUnderWay(asks.get(asked.id))) return reply(409, 'text/plain', 'Still answering the last question here.')
-      setAsk(asked.id, 'asked')
-      say({ ask: asked })
-      return reply(202, 'text/plain', '')
-    }
-    return reply(404, 'text/plain', 'not found')
-  } catch {
-    return reply(503, 'text/plain', 'try again')
+const SAFE = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff' }
+
+async function answer(request, response) {
+  const reply = (status, body = '', type = 'text/plain; charset=utf-8', more = {}) =>
+    response.writeHead(status, { 'content-type': type, ...SAFE, ...more }).end(body)
+  const json = value => reply(200, JSON.stringify(value), 'application/json')
+
+  if ('tailscale-funnel-request' in request.headers || !(await address.knows(request.headers.host))) {
+    return reply(403, 'forbidden')
   }
+  const url = new URL(request.url, 'http://127.0.0.1')
+  const route = `${request.method} ${url.pathname}`
+
+  // Served to anyone, so there is nothing in it but the program.
+  if (route === 'GET /') {
+    const nonce = randomBytes(16).toString('base64')
+    return reply(200, page.replaceAll('__NONCE__', nonce), 'text/html; charset=utf-8', {
+      'content-security-policy': `default-src 'none'; connect-src 'self'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+    })
+  }
+  const toHolder = await address.answer(request, url)
+  if (toHolder) {
+    if (toHolder.after) response.on('finish', toHolder.after)
+    return reply(toHolder.status, toHolder.body, undefined, { connection: 'close' })
+  }
+
+  // A header another site can't set without asking, which nothing here allows.
+  // The key is read each time, so a new one counts at once.
+  if (!isSame(request.headers['x-concepts-token'], await readKey())) return reply(401, 'not signed in')
+  if (route === 'GET /data') return json({ run, place, project, nodes: [...(await graph()).values()] })
+
+  if (request.headers['x-concepts-run'] !== run) return reply(412, 'Another session answers here now.')
+  const nodes = await graph()
+  const missing = () => reply(404, 'no such concept')
+  const id = url.searchParams.get('id') ?? ''
+
+  if (route === 'GET /chat') {
+    if (!nodes.has(id)) return missing()
+    // Before the note is read, so an answer called saved is in what follows.
+    const { state = '', reason = '', partial = '' } = asks.get(id) ?? {}
+    const all = await turns(id)
+    const version = createHash('sha256').update(JSON.stringify(all)).digest('base64url').slice(0, 16)
+    const isNew = url.searchParams.get('have') !== version
+    return json({ version, turns: isNew ? all : null, state, reason, partial })
+  }
+  if (route === 'POST /open') {
+    if (!nodes.has(id)) return missing()
+    say({ open: id })
+    return reply(204)
+  }
+  if (route !== 'POST /ask' && route !== 'POST /new') return reply(404, 'not found')
+
+  const raw = await body(request)
+  if (raw === undefined) return reply(413, 'That is too long.', undefined, { connection: 'close' })
+  const fields = fieldsOf(raw)
+  const question = text(fields.question).trim()
+
+  if (route === 'POST /ask') {
+    const asked = text(fields.id)
+    if (!nodes.has(asked)) return missing()
+    if (!question) return reply(400, 'Write a question first.')
+    if (isUnderWay(asks.get(asked))) return reply(409, 'Still answering the last question here.')
+    if (isFull()) return reply(429, TOO_MANY)
+    setAsk(asked, 'asked')
+    say({ ask: { id: asked, question } })
+    return reply(202)
+  }
+
+  const title = text(fields.title).replace(/\s+/g, ' ').trim()
+  const parent = text(fields.parent)
+  if (!slug(title)) return reply(400, 'Give it a title first.')
+  if (title.length > 80) return reply(400, 'That title is too long.')
+  if (parent && !nodes.has(parent)) return missing()
+  if (isFull()) return reply(429, TOO_MANY)
+  const made = await make({ title, quote: text(fields.quote).trim(), question, parent })
+  return made.id ? json({ id: made.id }) : reply(503, made.reason)
+}
+
+const address = holdAddress({
+  wanted: Number(port),
+  handler: (request, response) =>
+    answer(request, response).catch(() => {
+      if (!response.headersSent) response.writeHead(503, SAFE)
+      response.end('try again')
+    }),
+  onChange: at => {
+    const number = at && new URL(at.local).port
+    say({ address: at ? { ...at, key, ssh: `ssh -L ${number}:127.0.0.1:${number} ${hostname()}` } : null })
+  },
+  onFailure: fail,
 })
 
-server.on('listening', () => {
-  const { port } = server.address()
-  say({
-    url: `http://127.0.0.1:${port}/?t=${token}`,
-    ssh: `ssh -L ${port}:127.0.0.1:${port} ${hostname()}`,
-  })
-  if (flag !== '--tailnet') return
-  void publish(port, ({ host, note }) => {
-    tailnetHost = host
-    say({ tailnet: { url: host && `https://${host}/?t=${token}`, note } })
-  })
-})
-server.on('error', error => {
-  if (error.code === 'EADDRINUSE' && !server.listening) return server.listen(0, '127.0.0.1')
-  console.error(error.message)
-  process.exit(1)
-})
-server.listen(WANTED_PORT, '127.0.0.1')
+if (flag === '--wait') address.wait()
+else address.claim()
 
 const parent = process.ppid
-setInterval(() => {
+setInterval(async () => {
   if (process.ppid !== parent) process.exit(0)
+  const now = await ensureKey().catch(() => key)
+  if (now === key) return
+  key = now
+  address.tell()
 }, 2000).unref()
 process.stdout.on('error', () => process.exit(0))

@@ -32,7 +32,7 @@ function webAddress(text) {
 /**
  * Markdown as DOM nodes. The text is untrusted: every piece of it goes in as
  * text, and the one attribute taken from it is a checked http(s) address.
- * `openTerm(title)` gives what a press on a [[Term]] does, or undefined.
+ * `openTerm(title)` gives { press, isNew } for a [[Term]] that can be pressed.
  */
 export function renderMarkdown(markdown, doc, openTerm) {
   const make = (tag, children = [], name = '') => {
@@ -53,11 +53,11 @@ export function renderMarkdown(markdown, doc, openTerm) {
   }
 
   const term = (title, label) => {
-    const press = openTerm(title)
-    if (!press) return label
-    const el = make('button', [label], 'term')
+    const known = openTerm(title)
+    if (!known) return label
+    const el = make('button', [label], known.isNew ? 'term is-new' : 'term')
     el.type = 'button'
-    el.addEventListener('click', press)
+    el.addEventListener('click', known.press)
     return el
   }
 
