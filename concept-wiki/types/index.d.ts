@@ -27,7 +27,8 @@ export type Turn = {
   text: string
 }
 
-export type View = 'graph' | 'chat' | 'review' | 'brief' | 'docs' | 'map'
+/** `code` is the map's sign-in link as a QR code. */
+export type View = 'graph' | 'chat' | 'review' | 'brief' | 'docs' | 'map' | 'code'
 
 export type Ui = {
   view: View
@@ -53,14 +54,32 @@ export type Doc = { nodeId: string | null; text: string; isBusy: boolean; note: 
 export type MapInfo = {
   /** `waiting`: this session is on no page yet, and `note` says why. */
   state: 'off' | 'starting' | 'waiting' | 'up'
+  /** The name of the machine the page is on. */
+  machine: string
   local: string
   /** Its address on the tailnet; empty when no route leads to it. */
   tailnet: string
-  /** Its address on a computer where `ssh` runs. */
+  /**
+   * The route there is: `none` when one can be made with `serve`, `public` when it is open
+   * to the internet, `off` with no tailnet here, `unknown` from an older version.
+   */
+  tailscale: 'on' | 'none' | 'public' | 'off' | 'unknown'
+  serve: string
+  /** Its address on a computer that SSH forwards a port of, and whether requests came from one, last at `seen`. */
   remote: string
+  far: 'now' | 'before' | 'never' | 'unknown'
+  seen: number
+  /** Forwards that port for now, and `config` does in ~/.ssh/config. */
   ssh: string
+  config: string
   /** Why SSH has to go to the port; empty when it goes to a socket. */
   sshNote: string
+  /** Its address in the tailnet of such a computer, which hands it on once `relayServe` is run there. */
+  relay: string
+  relayUse: 'now' | 'before' | 'never'
+  /** Whether that name is the person's own: the key came with it, or they said so. Else it gets no key. */
+  isRelayMine: boolean
+  relayServe: string
   /** Signs a browser in. For the pane alone: never in a reply or a log. */
   key: string
   note: string

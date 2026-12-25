@@ -39,7 +39,7 @@ const docs = atom({ plugin: 'concept-wiki', key: 'docs' } as const, NO_DOC, { sh
 const map = atom(
   { plugin: 'concept-wiki', key: 'map' } as const,
   NO_MAP,
-  { shape: 'map-5' },
+  { shape: 'map-6' },
 )
 
 const HELP = 'Use /concepts, /concepts <term>, /concepts this (what you highlighted), map, map reset, map service, review or brief.'
@@ -55,6 +55,7 @@ function hostOf($: EngineInterface, settings: Pick<Host, 'notesSession' | 'mapPo
   return {
     root: $.plugin.root,
     ...settings,
+    isOverSsh: async () => ((await $.env.get('SSH_CONNECTION')) ?? '') !== '',
     hasLinks: async () => {
       if ((await $.session.surface()) !== 'terminal') return true
       const forced = await $.env.get('FORCE_HYPERLINK')
@@ -133,7 +134,7 @@ export const register: Register = (on, options) => {
     await io.state.brief.set(held => ({ ...held, isBusy: false }))
     await io.state.docs.set(held => ({ ...held, isBusy: false }))
     await io.state.map.set(() => NO_MAP)
-    await act.go(io, now => (now.view === 'map' || now.view === 'review' ? { view: 'graph' } : {}))
+    await act.go(io, now => (['map', 'code', 'review'].includes(now.view) ? { view: 'graph' } : {}))
     if (await $.fs.exists(await folder(io))) {
       await loadGraph(io)
       if (io.isMapAuto) await act.startMap(io, true)
