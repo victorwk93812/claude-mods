@@ -226,9 +226,14 @@ test('a name that came without the key gets none until the person says it is the
   await m.ui.press({ key: 'mine' })
   expect((await m.ways())[1]).toBe('✓ Through your own computer to your tailnet, a phone too: working now')
   expect(await m.copied('link-relay')).toBe(signedIn(RELAY))
-  // It holds while the address is said again, and for this name alone.
+  // It holds while the address is said again or the map is asked for, and for this name alone.
   await m.print(up({ ...at, relayUse: 'before' }))
   expect((await m.ways())[1]).toBe('✓ Through your own computer to your tailnet, a phone too: set up')
+  const again = $.command.run(run('map'))
+  await m.settle()
+  await m.print(up(at))
+  await again
+  expect(await m.copied('link-relay')).toBe(signedIn(RELAY))
   await m.ui.press({ key: 'code' })
   expect(await m.has('hide')).toBe(true)
   await m.print(up({ ...at, relay: 'https://other.example.ts.net/' }))

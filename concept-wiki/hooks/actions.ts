@@ -425,9 +425,13 @@ export async function showMap(io: Host): Promise<string> {
   return inChat(now, await io.isOverSsh())
 }
 
+// The address the person said is their own computer's, for as long as this session lasts.
+let trusted = ''
 /** The person says that this address, as they see it, is their own computer's: it may have the key. */
 export async function trustRelay(io: Host, address: string): Promise<void> {
-  if (address && mapNow.relay === address) await setMap(io, { ...mapNow, isRelayMine: true })
+  if (!address || mapNow.relay !== address) return
+  trusted = address
+  await setMap(io, { ...mapNow, isRelayMine: true })
 }
 
 /** Signs every browser out, in every session, and shows the new link. */
@@ -507,8 +511,7 @@ async function hear(io: Host, line: string, tell: Tell): Promise<void> {
       remote: str(at.remote), far: oneOf(['unknown', 'now', 'before', 'never'], at.far), seen: Number(at.seen) || 0,
       ssh: str(at.ssh), config: str(at.config), sshNote: str(at.sshNote),
       relay, relayUse: oneOf(['never', 'now', 'before'], at.relayUse), relayServe: str(at.relayServe),
-      // What the person said of a name holds for that name alone.
-      isRelayMine: relay !== '' && (at.isRelayMine === true || (mapNow.isRelayMine && mapNow.relay === relay)),
+      isRelayMine: relay !== '' && (at.isRelayMine === true || relay === trusted),
       key: str(at.key), note: str(at.note), service: oneOf(['off', 'on', 'other'], at.service),
     })
   }
