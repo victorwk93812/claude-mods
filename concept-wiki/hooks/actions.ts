@@ -340,7 +340,7 @@ export async function saveDocs(io: Host): Promise<void> {
   await io.state.docs.set(now => ({ ...now, note: `Saved to .agent-summaries/concept-${held.nodeId}.md` }))
 }
 
-export const NO_MAP: MapInfo = { state: 'off', local: '', tailnet: '', ssh: '', key: '', note: '', error: '' }
+export const NO_MAP: MapInfo = { state: 'off', local: '', tailnet: '', remote: '', ssh: '', sshNote: '', key: '', note: '', error: '' }
 // The same as the state holds, for a hook that waits on a change: what one hook
 // reads of the state is all from one moment.
 let mapNow = NO_MAP
@@ -394,7 +394,8 @@ export async function showMap(io: Host): Promise<string> {
   const now = await settledMap(io)
   if (now.error) return `The map isn't running: ${now.error}`
   if (now.state !== 'up') return 'The map is starting. Its address will be in the Concepts pane.'
-  const at = now.tailnet || `${now.local}\nFrom another computer, first run: ${now.ssh}`
+  const there = now.remote === now.local ? '' : `\nThe address there: ${now.remote}`
+  const at = now.tailnet || `${now.local}\nFrom another computer, first run: ${now.ssh}${there}${now.sshNote && `\n${now.sshNote}`}`
   return `${now.note ? `${now.note}\n` : ''}Concept map: ${at}\nThe link that signs a browser in is in the Concepts pane.`
 }
 
@@ -459,7 +460,8 @@ async function hear(io: Host, line: string, tell: Tell): Promise<void> {
   const at = fieldsOf(said.address)
   if (str(at.local)) {
     await setMap(io, {
-      state: 'up', local: str(at.local), tailnet: str(at.tailnet), ssh: str(at.ssh), key: str(at.key), note: str(at.note),
+      state: 'up', local: str(at.local), tailnet: str(at.tailnet), remote: str(at.remote), ssh: str(at.ssh),
+      sshNote: str(at.sshNote), key: str(at.key), note: str(at.note),
     })
   }
   if (str(said.open) && nodeOf(await loadGraph(io), str(said.open))) await openNode(io, str(said.open))

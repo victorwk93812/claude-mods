@@ -94,7 +94,7 @@ function world(on: On, graph: Record<string, object> | null = { mutex: { id: 'mu
 const KEY = 'k'.repeat(43)
 const LOCAL = 'http://127.0.0.1:4747/'
 const SHARED = 'https://machine.example.ts.net:8747/'
-const up = (more = {}) => ({ address: { local: LOCAL, tailnet: '', ssh: 'ssh -L x', key: KEY, note: '', ...more } })
+const up = (more = {}) => ({ address: { local: LOCAL, tailnet: '', remote: LOCAL, ssh: 'ssh -L x', sshNote: '', key: KEY, note: '', ...more } })
 const saved = (told: Record<string, unknown>[]) => told.filter(one => one.state === 'saved').map(one => one.id)
 
 test('the reply gives the plain address, and the pane alone the key', async ($, on) => {
@@ -117,8 +117,14 @@ test('the reply gives the plain address, and the pane alone the key', async ($, 
   await print(up())
   expect(await ui.find({ type: 'Text', text: `${LOCAL}#key=${KEY}` })).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'copy-ssh' })).toBeDefined()
-  await print(up({ note: 'Port 4747 is taken.' }))
+  const there = { type: 'Text', text: `${LOCAL}#key=${KEY}` } as const
+  await print(up({ note: 'Port 4747 is taken.', local: 'http://127.0.0.1:5000/' }))
   expect(await ui.find({ type: 'Text', text: 'Port 4747 is taken.' })).toBeDefined()
+  // SSH still leads to the lasting address, so that has a link of its own.
+  expect(await ui.find({ type: 'Text', text: `http://127.0.0.1:5000/#key=${KEY}` })).toBeDefined()
+  expect(await ui.find(there)).toBeDefined()
+  await print(up({ sshNote: 'SSH has no socket here.' }))
+  expect(await ui.find({ type: 'Text', text: 'SSH has no socket here.' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -148,6 +154,17 @@ test('a reset makes the key in a process of its own, and shows the new link', as
   await print(up())
   const { text } = await ran
   expect(text).toContain('signed out')
+  expect(text).not.toContain(KEY)
+})
+
+test('the reply says how SSH gets there, and nothing of the key', async ($, on) => {
+  const { settle, print } = world(on)
+  await $.session.start(start)
+  const ran = $.command.run(run('map'))
+  await settle()
+  await print(up({ local: 'http://127.0.0.1:5000/', ssh: 'ssh -L 4747:/a.sock machine', sshNote: 'Mind the port.' }))
+  const { text } = await ran
+  for (const part of ['http://127.0.0.1:5000/', 'ssh -L 4747:/a.sock machine', `there: ${LOCAL}`, 'Mind the port.']) expect(text).toContain(part)
   expect(text).not.toContain(KEY)
 })
 

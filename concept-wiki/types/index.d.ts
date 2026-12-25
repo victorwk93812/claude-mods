@@ -56,7 +56,11 @@ export type MapInfo = {
   local: string
   /** Its address on the tailnet; empty when no route leads to it. */
   tailnet: string
+  /** Its address on a computer where `ssh` runs. */
+  remote: string
   ssh: string
+  /** Why SSH has to go to the port; empty when it goes to a socket. */
+  sshNote: string
   /** Signs a browser in. For the pane alone: never in a reply or a log. */
   key: string
   note: string

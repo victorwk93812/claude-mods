@@ -1,182 +1,186 @@
-// Which session answers at the map's one port, and by what names it is reached.
-import { randomBytes } from 'node:crypto'
-import { createServer, request } from 'node:http'
+// Which session answers at the map's address, and by what names it is reached.
+//
+// The holder of the control socket serves the map at two doors: a socket for SSH,
+// which no other user of the machine can get in front of, and the port, for
+// Tailscale and a browser on the same machine.
+import { rmSync } from 'node:fs'
+import { access } from 'node:fs/promises'
+import { createServer } from 'node:http'
 
-import { isSame, proofOf, readKey } from './key.mjs'
+import { controlSocket, listenAt } from './control.mjs'
 import { findRoutes } from './route.mjs'
 
 const RETRY_MS = 2000
 const YIELD_MS = 5000
 const LOOK_MS = 5000
+const MAX_ASKS = 20
 const isLocal = host => /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host ?? '')
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
-const random = () => randomBytes(24).toString('base64url')
-
-/** A request to whatever holds the port. Undefined when it is slow, or says too much. */
-function askHolder(port, method, path, headers = {}) {
-  return new Promise(resolve => {
-    const sending = request({ host: '127.0.0.1', port, method, path, headers, agent: false }, reply => {
-      let body = ''
-      reply.setEncoding('utf8')
-      reply.on('data', piece => {
-        body += piece
-        if (body.length > 1000) sending.destroy()
-      })
-      reply.on('end', () => resolve({ status: reply.statusCode, body }))
-    })
-    const timer = setTimeout(() => sending.destroy(), 1500)
-    sending.on('error', () => resolve(undefined))
-    sending.on('close', () => {
-      clearTimeout(timer)
-      resolve(undefined)
-    })
-    sending.end()
-  })
-}
+const urlOf = port => `http://127.0.0.1:${port}/`
 
 /**
- * Holds `wanted` on 127.0.0.1, or waits for it. `onChange` hears
- * { local, tailnet, note } while the map is served, and undefined while not.
+ * Holds the address, or waits for it. `onChange` hears
+ * { local, tailnet, remote, socket, note, sshNote } while the map is served, and
+ * undefined while not. `remote` is the address at the far end of SSH; `socket` is
+ * empty where SSH has to go to the port, and `sshNote` says why.
  */
-export function holdAddress({ wanted, handler, onChange, onFailure }) {
-  let current
-  let note = ''
+export function holdAddress({ wanted, places, handler, onChange, onFailure }) {
+  // Servers by port: `wanted`, or while that is taken, one that is free.
+  const ports = new Map()
+  let browser
+  let noSocket = places.why
+  let isSilent = false
   let routes = []
   let looked = 0
   let looking
   let timer
-  let challenge = random()
   let queue = Promise.resolve()
-  // One claim or attempt at a time.
+  // One step at a time, a release among them.
   const inTurn = work => {
     queue = queue.then(work).catch(onFailure)
     return queue
   }
 
-  const tell = () =>
-    onChange(current && { local: `http://127.0.0.1:${current.port}/`, tailnet: routes[0]?.url ?? '', note })
+  const portNow = () => (ports.has(wanted) ? wanted : [...ports.keys()][0])
+  const isServed = () => ports.size > 0
 
-  function drop(held) {
-    held.server.close()
-    setTimeout(() => held.server.closeAllConnections(), 500)
+  function noteNow() {
+    if (ports.has(wanted)) return ''
+    const why = isSilent ? "Another of your sessions has the address and doesn't answer" : `Port ${wanted} is taken by something else`
+    return `${why}, so this address lasts only for this session.`
   }
+
+  function sshNow() {
+    if (browser) return { remote: urlOf(wanted), socket: places.browser, sshNote: '' }
+    const why = noSocket || "another of your sessions has it and doesn't answer"
+    return {
+      remote: urlOf(portNow()),
+      socket: '',
+      sshNote: `SSH has no socket here: ${why}. The command goes to the port, so don't use it on a machine you share.`,
+    }
+  }
+
+  const tell = () =>
+    onChange(isServed() ? { local: urlOf(portNow()), tailnet: routes[0]?.url ?? '', note: noteNow(), ...sshNow() } : undefined)
+
+  // All at once, and the control socket last: whoever has that may bind the rest.
+  function drop() {
+    for (const server of [...ports.values(), browser]) {
+      if (!server) continue
+      server.close()
+      setTimeout(() => server.closeAllConnections(), 500).unref()
+    }
+    ports.clear()
+    browser = undefined
+    control.close()
+  }
+
+  const control = controlSocket(places, () =>
+    inTurn(() => {
+      if (!control.isHeld()) return
+      drop()
+      tell()
+      next(YIELD_MS)
+    }),
+  )
 
   const bind = port =>
     new Promise((resolve, reject) => {
       const server = createServer(handler)
       server.on('error', error => (error.code === 'EADDRINUSE' ? resolve(false) : reject(error)))
       server.listen(port, '127.0.0.1', () => {
-        if (current) drop(current)
-        current = { server, port: server.address().port }
+        ports.set(server.address().port, server)
         resolve(true)
       })
     })
 
+  async function takeControl(isAsked) {
+    if (await control.take()) return true
+    if (!isAsked) return false
+    // Another session that wants it can be quicker, and is asked in its turn.
+    for (let asks = 0; asks < MAX_ASKS && (await control.ask()); asks++) {
+      if (await control.take()) return true
+    }
+    return false
+  }
+
+  async function openSockets(isAsked) {
+    // Someone may have emptied the folder.
+    if (control.isHeld() && browser) {
+      const isThere = await access(places.browser).then(() => true, () => false)
+      if (isThere && (await control.isInPlace())) return
+      drop()
+    }
+    const isHolder = await takeControl(isAsked)
+    isSilent = isAsked ? !isHolder : isSilent && !isHolder
+    if (!isHolder) return
+    // The holder's alone to remove: the one before is dead, or closed its own.
+    rmSync(places.browser, { force: true })
+    browser = createServer(handler)
+    await listenAt(browser, places.browser)
+  }
+
+  /** Gets what can be had now. Unless `isAsked`, it leaves other sessions alone. */
+  async function settle(isAsked) {
+    clearTimeout(timer)
+    const before = `${portNow()} ${!!browser}`
+    if (isAsked) noSocket = places.why
+    if (!noSocket) {
+      try {
+        await openSockets(isAsked)
+      } catch (error) {
+        noSocket = `it can't be made in ${places.folder} (${error.code ?? error.message})`
+        browser?.close()
+        browser = undefined
+        control.close()
+      }
+    }
+    // Without sockets, whoever has the port is the holder.
+    if (!ports.has(wanted) && (browser || isServed() || isAsked || noSocket)) {
+      if (!(await bind(wanted)) && !isServed() && (browser || isAsked)) await bind(0)
+    }
+    next(RETRY_MS)
+    if (isServed() && (isAsked || before !== `${portNow()} ${!!browser}`)) announce().catch(onFailure)
+  }
+
+  function next(ms) {
+    clearTimeout(timer)
+    timer = setTimeout(() => inTurn(() => settle(false)), ms)
+  }
+
   const look = () =>
-    (looking ??= findRoutes(current.port).then(found => {
+    (looking ??= findRoutes(portNow()).then(found => {
       routes = found
       looked = Date.now()
       looking = undefined
     }))
 
-  async function serve(why = '') {
-    note = why
+  // Not in turn, as Tailscale can be slow and another session may be asking.
+  async function announce() {
     routes = []
     await looking
-    if (!current) return
+    if (!isServed()) return
     await look()
-    tell()
-  }
-
-  // The port may be another program's, so neither side sends the key: each
-  // proves it knows it. The proof names the port, so one got elsewhere is no use.
-  async function letGo() {
-    const key = await readKey()
-    if (!key) return false
-    const mine = random()
-    const said = await askHolder(wanted, 'GET', `/holder?n=${mine}`)
-    let holder
-    try {
-      holder = JSON.parse(said.body)
-    } catch {
-      return false
-    }
-    if (!isSame(holder?.proof, proofOf(key, 'holder', wanted, mine))) return false
-    const proof = proofOf(key, 'release', wanted, String(holder.challenge))
-    return (await askHolder(wanted, 'POST', '/release', { 'x-concepts-proof': proof }))?.status === 204
-  }
-
-  async function take() {
-    if (await bind(wanted)) return true
-    // Another session that was waiting can be quicker, and is asked in its turn.
-    for (let tries = 0; tries < 3; tries++) {
-      if (!(await letGo())) return false
-      for (let i = 0; i < 40; i++) {
-        if (await bind(wanted)) return true
-        await sleep(25)
-      }
-    }
-    return false
-  }
-
-  function wait(ms) {
-    clearTimeout(timer)
-    timer = setTimeout(() => inTurn(async () => {
-      if (current) return
-      if (await bind(wanted)) await serve()
-      else wait(RETRY_MS)
-    }), ms)
+    if (isServed()) tell()
   }
 
   return {
     tell,
     wait: () => {
       tell()
-      wait(0)
+      next(0)
     },
-    claim: () =>
-      inTurn(async () => {
-        clearTimeout(timer)
-        if (current?.port === wanted || (await take())) return serve()
-        if (!current) await bind(0)
-        return serve(`Port ${wanted} is taken by something else, so this address lasts only for this session.`)
-      }),
+    claim: () => inTurn(() => settle(true)),
+    /** Lets everything go, at once. */
+    close: drop,
     async knows(host) {
       const isKnown = () => isLocal(host) || routes.some(route => route.host === host)
-      if (isKnown() || !current) return isKnown()
+      if (isKnown() || !isServed()) return isKnown()
       if (looking) await looking
       else if (Date.now() - looked > LOOK_MS) {
         await look()
         tell()
       }
       return isKnown()
-    },
-    /** What another session's `letGo` asks for; undefined for any other request. */
-    async answer({ method, headers }, url) {
-      if (!isLocal(headers.host) || !current) return undefined
-      const { port } = current
-      if (method === 'GET' && url.pathname === '/holder') {
-        const key = await readKey()
-        const asked = url.searchParams.get('n') ?? ''
-        if (!key || asked.length > 64) return undefined
-        return { status: 200, body: JSON.stringify({ proof: proofOf(key, 'holder', port, asked), challenge }) }
-      }
-      if (method === 'POST' && url.pathname === '/release') {
-        const key = await readKey()
-        if (!key || port !== wanted || !isSame(headers['x-concepts-proof'], proofOf(key, 'release', port, challenge))) {
-          return { status: 403, body: 'forbidden' }
-        }
-        challenge = random()
-        const after = () => {
-          if (!current) return
-          drop(current)
-          current = undefined
-          tell()
-          wait(YIELD_MS)
-        }
-        return { status: 204, body: '', after }
-      }
-      return undefined
     },
   }
 }

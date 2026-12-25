@@ -41,7 +41,7 @@ Answers use your Claude usage, and at most three are written at once.
 
 ### From another computer or a phone
 
-The map is served on the machine that runs Claude Code, at `127.0.0.1:4747` only. Set up one of these, once.
+The map is served only on the machine that runs Claude Code: at `127.0.0.1:4747`, and at a socket for SSH, which is a file that only you can reach. Set up one of these, once.
 
 **With [Tailscale](https://tailscale.com/kb/1242/tailscale-serve)**, on the machine that runs Claude Code:
 
@@ -54,10 +54,14 @@ The address is then like `https://machine.example.ts.net:8747/`, on any device i
 **With SSH**, in `~/.ssh/config` on your own computer, under the host you connect to:
 
 ```
-LocalForward 4747 127.0.0.1:4747
+LocalForward 4747 /home/you/.local/state/concept-wiki/map-machine.sock
 ```
 
-While you are connected, the address is `http://127.0.0.1:4747/`. If your computer already uses that port, write another one first, such as `LocalForward 4748 127.0.0.1:4747`, and change the number in the sign-in link to match.
+The Concepts pane shows the exact path, in the `ssh` command under the address. It stays the same from one session to the next. Write it in full, as `~` doesn't work for the far side of `LocalForward`.
+
+While you are connected, the address is `http://127.0.0.1:4747/`. If your own computer runs a map too, or uses that port for something else, start the line with `LocalForward 4748` and change the number in the sign-in link to match.
+
+If your line ends in `127.0.0.1:4747`, from before version 0.3.0, change it to the socket.
 
 ### Which session answers
 
@@ -65,13 +69,13 @@ The map works only while a session with this mod is open. One session at a time 
 
 - `/concepts map` gives the address to the session you run it in.
 - The session that had it waits, and takes it back when the other one ends.
-- If another program has the port, the map gets an address for that session alone, and the pane says so.
+- If another program has the port, the map gets another port for that session alone, and the pane says so. SSH works as before.
 
 ### Who can use it
 
 Anyone who has the key and can reach the address can read your concepts and ask questions on your Claude usage. Without the key, the page shows nothing of yours. If a sign-in link may have got out, run `/concepts map reset`: it makes a new key, and every browser has to sign in again.
 
-On a machine you share, set **Map port** to a port of your own, so you don't meet someone else's map. While none of your sessions is running, another user there could put a page of their own at your port, and a signed-in browser that visits it would give it the key. Don't use the map on a machine whose other users you don't trust.
+On a machine you share, reach the map over SSH with the socket. Another user can't put a page of their own in its place. They can do that at the port while none of your sessions is running, and a signed-in browser would then give them the key, so don't use the port there, with Tailscale or without. The machine's administrators can read everything either way.
 
 ## Settings
 
@@ -93,7 +97,7 @@ echo '{"notesSession":"My notes"}' | claude plugin configure concept-wiki@victor
 
 The **Docs** view then shows a **Send to** button once a draft is ready.
 
-**Map port** (4747): the port of the browser map on this machine, from 1024 to 65535. If you change it, change the Tailscale or SSH setup to match.
+**Map port** (4747): the port of the browser map on this machine, from 1024 to 65535. If you change it, change the Tailscale setup to match.
 
 **Start the map with the session** (off by default): serve the map whenever a terminal session is open in a project that already has concepts, so the bookmark works without `/concepts map`. If another session has the address, this one waits for it.
 
@@ -107,4 +111,4 @@ echo '{"mapPort":"4750","mapWithSession":"true"}' | claude plugin configure conc
 
 `.concepts/` holds your questions and the answers, and is ignored by git at first. Delete `.concepts/.gitignore` to commit it, after checking it for anything private.
 
-The browser map's key is in `~/.local/state/concept-wiki/`, or under `$XDG_STATE_HOME` when that is set.
+The browser map's key and sockets are in `~/.local/state/concept-wiki/`, or under `$XDG_STATE_HOME` when that is set.

@@ -1,11 +1,11 @@
 // The one lasting key that signs a browser in to this user's maps.
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { chmod, link, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 
 const base = process.env.XDG_STATE_HOME ?? ''
-const folder = join(isAbsolute(base) ? base : join(homedir(), '.local', 'state'), 'concept-wiki')
+export const folder = join(isAbsolute(base) ? base : join(homedir(), '.local', 'state'), 'concept-wiki')
 const path = join(folder, 'key')
 
 /** The key as it stands on disk now; '' when there is none to use. */
@@ -55,7 +55,3 @@ export function isSame(given, wanted) {
   const b = Buffer.from(wanted)
   return b.length > 0 && a.length === b.length && timingSafeEqual(a, b)
 }
-
-/** Shows knowledge of the key without sending it, for one port and one challenge. */
-export const proofOf = (key, what, port, challenge) =>
-  createHmac('sha256', key).update(JSON.stringify([what, port, challenge])).digest('base64url')
