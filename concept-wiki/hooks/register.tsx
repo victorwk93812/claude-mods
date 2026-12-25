@@ -170,8 +170,8 @@ export const register: Register = (on, options) => {
   // Any failure here must let the prompt through as typed.
   on('prompt.submit', async ($, e, next) => {
     const io = hostOf($, notesSession)
-    const isPerson = e.origin.kind === 'composer' || e.origin.kind === 'bridge'
-    if (!isPerson || e.command || e.isMeta || e.attachments?.length) return next(e)
+    // The pane draws only in this terminal: a prompt from the web or phone stays in the main chat.
+    if (e.origin.kind !== 'composer' || e.command || e.isMeta || e.attachments?.length) return next(e)
     if ((await io.state.ui.get()).isMuted) return next(e)
     const typed = splitQuote(e.text)
     const quote = typed.quote || ((await $.ui.selection())?.text.trim() ?? '')
