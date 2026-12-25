@@ -357,6 +357,7 @@ async function drawMap(io: Host, t: Table) {
   const held = await io.state.map.get()
   const address = held.tailnet || held.local
   const link = `${address}#key=${held.key}`
+  const isEmpty = !Object.keys((await io.state.graph.get()).nodes).length
   return (
     <Box flexDirection="column" gap={1}>
       <Box gap={1}>
@@ -365,35 +366,36 @@ async function drawMap(io: Host, t: Table) {
           <Button key="again" onPress={() => act.later(io, () => act.showMap(io))}>Start the map</Button>
         )}
         {held.state === 'waiting' && (
-          <Button key="claim" onPress={() => act.later(io, () => act.showMap(io))}>Show this project</Button>
+          <Button key="claim" onPress={() => act.later(io, () => act.showMap(io))}>Try now</Button>
         )}
       </Box>
       {held.error && <Text color="error">The map isn't running: {held.error}</Text>}
       {held.state === 'starting' && <Text dimColor>Starting…</Text>}
-      {held.state === 'waiting' && (
-        <Text>Another session's map is at the address. This one takes over when that ends, or now if you choose.</Text>
-      )}
+      {held.state === 'waiting' && <Text color="warning">{held.note || 'This project is not on the page yet.'}</Text>}
       {held.state === 'up' && (
         <Box flexDirection="column" gap={1}>
           {held.note && <Text color="warning">{held.note}</Text>}
-          <Text>Bookmark this address:</Text>
+          {isEmpty
+            ? <Text>The page lists this project once it has a concept: add one with /concepts and a term. Bookmark the page:</Text>
+            : <Text>This project is online on the page that lists all your projects. Bookmark it:</Text>}
           <Text bold>{address}</Text>
-          {!held.tailnet && (
-            <Box flexDirection="column">
-              <Text>If this machine is remote, run this on your own computer first:</Text>
-              <Text bold>{held.ssh}</Text>
-              {held.sshNote && <Text color="warning">{held.sshNote}</Text>}
-              {held.remote !== held.local && <Text>There, open this link instead of the one below:</Text>}
-              {held.remote !== held.local && <Text bold>{`${held.remote}#key=${held.key}`}</Text>}
-            </Box>
-          )}
           <Text>Open this link once in each browser, to sign it in:</Text>
           <Text bold>{link}</Text>
+          <Box flexDirection="column">
+            <Text>{held.tailnet ? 'Or reach it over SSH: run this on your own computer first.' : 'If this machine is remote, run this on your own computer first:'}</Text>
+            <Text bold>{held.ssh}</Text>
+            {held.sshNote && <Text color="warning">{held.sshNote}</Text>}
+            {held.remote !== address && <Text>There, open this link instead of the one above:</Text>}
+            {held.remote !== address && <Text bold>{`${held.remote}#key=${held.key}`}</Text>}
+          </Box>
           <Box gap={1} flexWrap="wrap">
             <Button key="copy-link" onPress={p => io.ui.copy({ text: link, surface: p.surface })}>Copy sign-in link</Button>
             <Button key="copy-address" onPress={p => io.ui.copy({ text: address, surface: p.surface })}>Copy address</Button>
-            {!held.tailnet && <Button key="copy-ssh" onPress={p => io.ui.copy({ text: held.ssh, surface: p.surface })}>Copy command</Button>}
+            <Button key="copy-ssh" onPress={p => io.ui.copy({ text: held.ssh, surface: p.surface })}>Copy SSH command</Button>
           </Box>
+          {held.service === 'off' && <Text dimColor>The page goes when your last session with a map ends. /concepts map service says how to keep it up.</Text>}
+          {held.service === 'on' && <Text dimColor>The map's service is running, so the page stays up when no session is open.</Text>}
+          {held.service === 'other' && <Text color="warning">The map's service is running, but in another version than this session. /concepts map service gives the command to run again.</Text>}
           <Text dimColor>
             Keep the link to yourself: with it, anyone who reaches the address can read your concepts and ask on your usage. /concepts map reset signs every browser out.
           </Text>

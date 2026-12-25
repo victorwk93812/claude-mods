@@ -39,10 +39,10 @@ const docs = atom({ plugin: 'concept-wiki', key: 'docs' } as const, NO_DOC, { sh
 const map = atom(
   { plugin: 'concept-wiki', key: 'map' } as const,
   NO_MAP,
-  { shape: 'map-4' },
+  { shape: 'map-5' },
 )
 
-const HELP = 'Use /concepts, /concepts <term>, /concepts this (what you highlighted), map, map reset, review or brief.'
+const HELP = 'Use /concepts, /concepts <term>, /concepts this (what you highlighted), map, map reset, map service, review or brief.'
 
 const LINKING = ['iTerm.app', 'WezTerm', 'ghostty', 'vscode', 'Hyper', 'zed']
 const flat = (text: string) => text.replace(/\s+/g, ' ')
@@ -161,6 +161,7 @@ export const register: Register = (on, options) => {
       })
       return { text: `Opened "${title}".`, isTextDisplayOnly: true }
     }
+    if (args === 'map service') return { text: act.serviceHelp(io), isTextDisplayOnly: true }
     if (args === 'map' || args === 'map reset') {
       return { text: await (args === 'map' ? act.showMap(io) : act.resetMap(io)), isTextDisplayOnly: true }
     }
