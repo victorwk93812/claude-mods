@@ -149,10 +149,13 @@ async function copyFiles() {
   const from = name => fileURLToPath(new URL(name, import.meta.url))
   const draft = `${home}~`
   await rm(draft, { recursive: true, force: true })
-  await mkdir(join(draft, 'map'), { recursive: true, mode: 0o700 })
+  await mkdir(join(draft, 'map', 'page'), { recursive: true, mode: 0o700 })
   await mkdir(join(draft, '.claude-plugin'))
-  for (const { name } of (await readdir(from('.'), { withFileTypes: true })).filter(one => one.isFile())) {
-    if (/\.(mjs|html)$/.test(name) && !name.endsWith('.check.mjs')) await copyFile(from(name), join(draft, 'map', name))
+  for (const folder of ['.', 'page']) {
+    for (const one of await readdir(from(folder), { withFileTypes: true })) {
+      const isPart = one.isFile() && /\.(mjs|js|css|html)$/.test(one.name) && !one.name.endsWith('.check.mjs')
+      if (isPart) await copyFile(join(from(folder), one.name), join(draft, 'map', folder, one.name))
+    }
   }
   await copyFile(from('../.claude-plugin/plugin.json'), join(draft, '.claude-plugin', 'plugin.json'))
   await rm(home, { recursive: true, force: true })

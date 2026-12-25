@@ -75,7 +75,7 @@ function drawUp(d: Draw, isEmpty: boolean) {
   const { t, at, size } = d
   const { Box, Text } = t
   const ways = waysOf(at, d.isOverSsh).map(way => ({ ...way, ...stateOf(at, way.way) }))
-  // A way that isn't set up is one line, once another one leads here from elsewhere.
+  // A way that doesn't work yet is one line, once another one leads here from elsewhere.
   const isFolded = (way: Shown) => isReached(at) && !way.address && !way.isOdd
   const rest = ways.filter(isFolded)
   return (
@@ -134,7 +134,7 @@ function stateOf(at: MapInfo, way: Way): Pick<Shown, 'words' | 'isOdd'> {
   return { words: 'ready' }
 }
 
-function heading({ t }: Draw, { way, address, isOdd }: Shown, words: string, isFolded = false) {
+function heading({ t }: Draw, { way, address, words, isOdd }: Shown, isFolded = false) {
   const { Text } = t
   const [sign, color] = isOdd ? ['!', 'warning'] : address ? ['✓', 'success'] : ['○', 'inactive']
   return (
@@ -149,10 +149,10 @@ function heading({ t }: Draw, { way, address, isOdd }: Shown, words: string, isF
 function drawWay(d: Draw, shown: Shown) {
   const { at } = d
   const { Box } = d.t
-  const { way, address, words } = shown
+  const { way, address } = shown
   return (
     <Box key={`way-${way}`} flexDirection="column">
-      {heading(d, shown, words)}
+      {heading(d, shown)}
       {!address ? setUp(d, way) : way === 'relay' && !at.isRelayMine ? drawClaim(d, address) : drawLinks(d, way, address)}
     </Box>
   )
@@ -161,12 +161,12 @@ function drawWay(d: Draw, shown: Shown) {
 /** A way that nobody needs now, with what there is to do for it only when asked. */
 function drawFolded(d: Draw, shown: Shown, isLast: boolean) {
   const { Box } = d.t
-  const { way, words } = shown
+  const { way } = shown
   const isOpen = d.opened.includes(way)
   return (
     <Box key={`way-${way}`} flexDirection="column" marginBottom={isOpen && !isLast && !d.size.isLow ? 1 : 0}>
       <Box columnGap={2}>
-        {heading(d, shown, words === UNKNOWN ? words : 'not set up', true)}
+        {heading(d, shown, true)}
         <Box flexShrink={0}>{fold(d, way, 'How')}</Box>
       </Box>
       {isOpen && <Box key={`out-${way}`} flexDirection="column">{setUp(d, way)}</Box>}

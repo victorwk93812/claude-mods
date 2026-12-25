@@ -58,15 +58,28 @@ The page opens on the list of your projects. Each shows whether it is online or 
 - **Offline** means you can only read. To ask, open Claude Code in that project.
 - **Hide** takes a project off the list. It deletes nothing: the concepts stay in the project, a bookmark of it still opens, and a button at the end of the list shows what is hidden, so that you can bring it back.
 
-Click a project to open its map. **‹ Projects** or the browser's Back returns to the list, and you can bookmark a project or a concept. In the map you can:
+Click a project to open it. **‹ Projects** or the browser's Back returns to the list, and you can bookmark a project or a concept. Your concepts are shown in one of two ways, and the page remembers which you chose:
 
-- Click a concept to read its whole chat. **‹ Graph** or Back returns to the map.
-- Type a follow-up under the chat, and watch the answer as it is written. It is saved like any other, and the terminal stays where it was.
+- **Map** draws them as dots with lines between them. Drag to move, scroll or pinch to zoom, and point at a concept to see what it is and what it is linked to. A dot you drag stays where you put it, in that browser. The buttons in the corner zoom, bring the whole map into view, and arrange it anew.
+- **Outline** lists the same concepts as an indented tree. It is what a phone shows first.
+
+Click a concept to read it beside the map: what it is, the passage it came from, where it sits, and its whole chat. Drag the edge to make the text wider, or press the button with the two arrows to give it the whole page. There you can:
+
+- Type a follow-up. The answer fades in as it is written, and is saved like any other. The terminal stays where it was. Enter sends, and Shift+Enter makes a new line; on a phone Enter makes a new line. What you have half typed waits with its concept until you close the tab.
+- Scroll up while it is being written, and it leaves you there. **Latest** brings you back to the end.
+- **Stop** the answer. What was written so far is kept.
+- Mark a concept as **Still unclear**, or clear the mark.
 - Click an underlined term to go to that concept. A dashed term with a **+** has no page yet: clicking it makes one, with the passage it came from.
-- Press **New concept** to start from a title, with a passage and a question if you like.
+- **Copy** a piece of code or a whole answer.
 - Press **Open in terminal** to show the concept in the Concepts pane.
 
+**New concept** starts one from a title, with a passage and a question if you like. **Find** (Ctrl+K, ⌘K or `/`) jumps to a concept by any of its names, to another project, or to a new concept, without the mouse. Esc closes what is open. The round button at the top right switches between the system's colours, light and dark.
+
+**Stop** and **Still unclear** are there when the session in that project has a version of this mod that can do them. After an update, restart the sessions that are open.
+
 Answers use your Claude usage, and at most three are written at once in a project.
+
+Code is coloured for about twenty languages. Formulas are shown as they were written, in LaTeX. On a phone, **Add to Home screen** in the browser's menu gives the page an icon of its own.
 
 ### Each machine has its own page
 
@@ -95,7 +108,7 @@ a phone in your tailnet
 
 - **Numbers.** 4747 is a machine's own map. Give each server you reach over SSH the next free number on your computer, and in the tailnet the same last digits with 87 in front.
 - **Signing in.** Every address is signed in once by itself, in each browser, with the link from the machine that its projects are on.
-- **What works now.** The map in the Concepts pane shows the ways to the page of that machine, which of them work, and the commands for the others. Once one leads there from elsewhere, those not set up are a line each: **How** opens the commands, and closes them again.
+- **What works now.** The map in the Concepts pane shows the ways to the page of that machine, which of them work, and the commands for the others. Once one leads there from elsewhere, the others are a line each: **How** opens the commands, and closes them again.
 
 ### With Tailscale
 

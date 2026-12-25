@@ -1,11 +1,13 @@
 // Checks how questions and new concepts get to a session and back: node --test map/*.check.mjs
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-import { NOTE, folder, holderOf, kill9, second, serve, shared, until } from './check/world.mjs'
+import { callUp } from './channel.mjs'
+import { NOTE, browser, controlOf, folder, holderOf, kill9, project, second, serve, shared, top, until } from './check/world.mjs'
+import { placeOf } from './projects.mjs'
 
 test('a question goes out as one line, and the page hears how it went', async () => {
   const s = await serve()
@@ -37,6 +39,99 @@ test('a question goes out as one line, and the page hears how it went', async ()
   assert.equal((await ask('anyone?')).status, 202)
   await sleep(10_200)
   assert.equal((await state())[0], 'failed')
+  s.child.kill()
+})
+
+test('an answer is heard as it is written, over a line that ends with it', async () => {
+  const s = await serve()
+  // Nothing under way: said, and over.
+  const idle = s.listen()
+  await until(() => idle.isOver)
+  assert.deepEqual([idle.status, idle.heard], [200, []])
+
+  await s.post('/ask', { id: 'mutex', question: 'why?' })
+  const line = s.listen()
+  await until(() => line.heard.length)
+  assert.deepEqual(line.heard, [{ state: 'asked', at: 0, add: '' }])
+  assert.match(line.headers['content-type'], /^text\/event-stream/)
+  assert.match(line.headers['cache-control'], /no-store.*no-transform/)
+  const tell = async text => {
+    const { length } = line.heard
+    const from = performance.now()
+    s.tell({ id: 'mutex', state: 'answering', text })
+    await until(() => line.heard.length > length)
+    return performance.now() - from
+  }
+  const times = []
+  for (const text of ['It is', 'It is a lo', 'It is a lock, 鎖 😀']) times.push(await tell(text))
+  assert.ok(Math.min(...times) < 200, `${times}`)
+  assert.deepEqual(line.heard.slice(1), [{ state: 'answering', at: 0, add: 'It is' }, { state: 'answering', at: 5, add: ' a lo' }, { state: 'answering', at: 10, add: 'ck, 鎖 😀' }])
+  // One that comes later gets all there is, and one that starts anew is sent as a whole.
+  const second = s.listen()
+  await until(() => second.heard.length)
+  assert.equal(second.text(), 'It is a lock, 鎖 😀')
+  second.close()
+  await tell('Better: a gate')
+  assert.deepEqual(line.heard.at(-1), { state: 'answering', at: 0, add: 'Better: a gate' })
+  // Another concept's answer isn't heard here.
+  const { length } = line.heard
+  await s.post('/ask', { id: 'other', question: 'and this?' })
+  s.tell({ id: 'other', state: 'answering', text: 'other' })
+  await sleep(150)
+  assert.equal(line.heard.length, length)
+  s.tell({ id: 'mutex', state: 'saved' })
+  await until(() => line.isOver)
+  assert.deepEqual(line.heard.at(-1), { state: 'saved', at: 0, add: '' })
+  s.child.kill()
+})
+
+test('an open line is no way around the key: with a new one it ends', async () => {
+  const s = await serve()
+  await s.post('/ask', { id: 'mutex', question: 'why?' })
+  s.tell({ id: 'mutex', state: 'answering', text: 'It is' })
+  const refused = s.listen('mutex', { 'x-concepts-token': 'k'.repeat(43) })
+  await until(() => refused.isOver)
+  assert.deepEqual([refused.status, refused.heard], [401, []])
+  const line = s.listen()
+  await until(() => line.text() === 'It is')
+  // A new key counts for what is open too.
+  await writeFile(join(s.state, 'concept-wiki', 'key'), 'n'.repeat(43))
+  s.tell({ id: 'mutex', state: 'answering', text: 'It is secret' })
+  await until(() => line.isOver)
+  assert.equal(line.text(), 'It is')
+  s.child.kill()
+})
+
+test('an answer is stopped, and a concept marked, by a session that can', async () => {
+  const s = await serve()
+  assert.deepEqual((await s.data()).can, ['stop', 'unclear'])
+  assert.deepEqual((await s.chat()).can, ['stop', 'unclear'])
+  // Nothing to stop.
+  assert.equal((await s.post('/stop?id=mutex', {})).status, 204)
+  await s.post('/ask', { id: 'mutex', question: 'why?' })
+  assert.equal((await s.post('/stop?id=mutex', {})).status, 202)
+  assert.deepEqual(await s.heard(one => one.stop), { stop: 'mutex' })
+  assert.equal((await s.post('/unclear?id=mutex', { isUnclear: true })).status, 202)
+  assert.deepEqual(await s.heard(one => one.unclear), { unclear: { id: 'mutex', isUnclear: true } })
+  assert.deepEqual(s.orders().map(one => Object.keys(one)[0]), ['ask', 'stop', 'unclear'])
+
+  // One of 0.4.0 says nothing of what it can do, and is asked for nothing it doesn't know.
+  const folder = join(top, 'older-project')
+  await project('older-project')
+  const { channel } = await callUp(await controlOf(s.state), { join: { protocol: 1, version: '0.4.0', folder, run: 'r'.repeat(16), since: 1, front: 0 } })
+  const lines = []
+  channel.onLine(one => lines.push(one))
+  const older = browser({ at: s.at, key: s.address.key, place: placeOf(folder), run: 'r'.repeat(16) })
+  await until(async () => (await older.call('/data')).status === 200)
+  assert.deepEqual([(await older.data()).can, (await older.chat()).can], [[], []])
+  assert.equal((await older.post('/ask', { id: 'mutex', question: 'why?' })).status, 202)
+  const refused = [await older.post('/stop?id=mutex', {}), await older.post('/unclear?id=mutex', { isUnclear: true })]
+  assert.deepEqual(refused.map(one => one.status), [501, 501])
+  assert.match(refused[0].text, /older version/)
+  await until(() => lines.some(one => one.ask))
+  await sleep(100)
+  assert.ok(!lines.some(one => 'stop' in one || 'unclear' in one), JSON.stringify(lines))
+  channel.close()
   s.child.kill()
 })
 

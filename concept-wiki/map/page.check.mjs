@@ -1,36 +1,15 @@
 // Runs the page's script over a stand-in document: node --test map/*.check.mjs
 // It shows what the page asks for and says, not how it looks.
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-const beside = name => readFile(new URL(name, import.meta.url), 'utf8')
-const shared = (await beside('./text.mjs')).replace(/^export /gm, '')
-const script = /<script[^>]*>([\s\S]*?)<\/script>/.exec((await beside('./index.html')).replace('/* __SHARED__ */', () => shared))[1]
+import { documentOf } from './check/dom.mjs'
+import { page } from './page.mjs'
+
+const [, script] = /<script nonce="__NONCE__">([\s\S]*?)<\/script>/g.exec(page.slice(page.indexOf('<div id="gate"')))
 const KEY = 'k'.repeat(43)
 const LINK = `#key=${KEY}`
-
-let focused
-function element(tag) {
-  const classes = new Set()
-  const el = {
-    tag, kids: [], on: {}, attrs: {}, style: {}, hidden: false, value: '', className: '', scrollTop: 0, scrollHeight: 1000, clientHeight: 400,
-    classList: { add: n => classes.add(n), remove: n => classes.delete(n), toggle: (n, on) => (on ? classes.add(n) : classes.delete(n)) },
-    append: (...more) => el.kids.push(...more),
-    replaceChildren: (...kids) => { el.kids = kids },
-    setAttribute: (name, value) => { el.attrs[name] = String(value) },
-    addEventListener: (name, fn) => { el.on[name] = fn },
-    focus: () => { focused = el }, setPointerCapture() {}, matches: () => false,
-    contains: one => one === el,
-    close: () => { el.isOpen = false }, showModal: () => { el.isOpen = true },
-    getBoundingClientRect: () => ({ left: 0, top: 0, bottom: 0, height: 0, width: 0 }),
-    set textContent(text) { el.kids = text ? [String(text)] : [] },
-    get textContent() { return el.kids.map(one => one.textContent ?? one).join('') },
-    all: wanted => el.kids.flatMap(one => (one.kids ? [...(one.tag === wanted ? [one] : []), ...one.all(wanted)] : [])),
-  }
-  return el
-}
 
 const node = (id, more) => ({
   id, title: id, aliases: [], parent: '', related: [], summary: `about ${id}`, quote: '', open: [], isUnclear: false,
@@ -42,15 +21,41 @@ const graph = (more = {}) => ({ run: 'run-1', place: FIRST, project: 'first', no
 
 const listed = (more = {}) => ({ place: FIRST, name: 'first', where: '', isOnline: true, isHidden: false, canHide: true, seen: 5, counts: { concepts: 2, due: 0, unclear: 0 }, ...more })
 
-/** The page, opened at `hash` in a browser that holds `key`. */
-async function open({ hash = `#${FIRST}`, key = '' } = {}) {
-  const ids = new Proxy({}, { get: (made, id) => (made[id] ??= element(id)) })
-  // What the markup has hidden.
-  for (const id of ['top', 'list', 'chat', 'gate', 'card', 'offline', 'more']) ids[id].hidden = true
+const storageOf = store => ({
+  getItem: name => store.get(name) ?? null, setItem: (name, value) => store.set(name, String(value)), removeItem: name => store.delete(name),
+  key: i => [...store.keys()][i] ?? null, get length() { return store.size },
+})
+/** A reply that comes piece by piece, as `send` gives them, until `end`. */
+function streamed(signal) {
+  const waiting = []
+  const pieces = []
+  const give = piece => (waiting.length ? waiting.shift()(piece) : pieces.push(piece))
+  signal?.addEventListener('abort', () => give(new Error('aborted')))
+  return {
+    send: value => give({ value: new TextEncoder().encode(`data: ${JSON.stringify(value)}\n\n`) }),
+    end: () => give({ done: true }),
+    body: { getReader: () => ({ read: async () => {
+      const piece = pieces.shift() ?? (await new Promise(resolve => waiting.push(resolve)))
+      if (piece instanceof Error) throw piece
+      return piece
+    } }) },
+  }
+}
+
+/**
+ * The page, opened at `hash` in a browser that holds `key`. Nothing moves in it unless
+ * `isMoving`, and then a frame comes with `p.frame()`.
+ */
+async function open({ hash = `#${FIRST}`, key = '', isPhone = false, isMoving = false, store = new Map(), tab = new Map() } = {}) {
+  const document = documentOf(page)
+  const ids = new Proxy({}, { get: (_, id) => document.getElementById(id) })
+  Object.assign(ids.talk, { scrollHeight: 1000, clientHeight: 400 })
   const listeners = {}
   const timers = new Map()
   let timer = 0
-  const store = new Map(key ? [['concepts-key', key]] : [])
+  let clock = 1000
+  let frames = []
+  if (key) store.set('concepts-key', key)
   const history = { entries: [hash], replaceState: (_, __, path) => { assert.equal(path, '/'); history.entries[history.entries.length - 1] = '' } }
   const location = {
     pathname: '/',
@@ -62,12 +67,9 @@ async function open({ hash = `#${FIRST}`, key = '' } = {}) {
       queueMicrotask(() => listeners.hashchange())
     },
   }
-  const document = { title: '', body: element('body'), getElementById: id => (/^(open|hide)-/.test(id) ? rowPart(id) : ids[id]), get activeElement() { return focused }, createElement: element, createElementNS: (_, tag) => element(tag) }
-  // Made by the page itself, so not in the markup.
-  const rowPart = id => ids.projects.all('button').find(one => one.id === id) ?? null
   const calls = []
-  const p = { ids, store, history, location, document, calls, key: KEY, data: graph(), other: graph({ run: 'run-2', place: SECOND, project: 'second' }), list: [listed()], chat: { version: 'v1', turns: [], state: '', reason: '', partial: '' }, answers: {}, isGone: false }
-  const fetch = async (path, { method, headers, body }) => {
+  const p = { ids, store, tab, timers, history, location, document, calls, key: KEY, data: graph(), other: graph({ run: 'run-2', place: SECOND, project: 'second' }), list: [listed()], chat: { version: 'v1', turns: [], state: '', reason: '', partial: '' }, answers: {}, isGone: false, lines: null }
+  const fetch = async (path, { method, headers, body, signal }) => {
     calls.push({ path, method, headers, body: body && JSON.parse(body) })
     if (p.isGone) throw new TypeError('no server')
     const reply = (status, value) => ({ status, ok: status < 300, text: async () => (typeof value === 'string' ? value : JSON.stringify(value)), json: async () => structuredClone(value) })
@@ -79,13 +81,24 @@ async function open({ hash = `#${FIRST}`, key = '' } = {}) {
     if (route === '/data') return reply(200, data)
     if (route === '/chat') return reply(200, { run: data.run, ...p.chat, ...(path.endsWith(`have=${p.chat.version}`) && { turns: null }) })
     if (route === '/hide') return reply(204, '')
+    if (route === '/stream') {
+      // A hub that can't, or a proxy that won't: then the page asks now and then.
+      if (!p.lines) return reply(404, 'nothing here')
+      const line = streamed(signal)
+      p.lines.push(line)
+      return { status: 200, ok: true, body: line.body }
+    }
     if (!data.run) return reply(409, 'offline')
     if (headers['x-concepts-run'] !== data.run) return reply(412, 'Another session answers here now.')
     return reply(...(p.answers[route] ?? [202, '']))
   }
   const names = {
-    document, location, history, fetch, innerWidth: 800, innerHeight: 600, requestAnimationFrame: () => {},
-    localStorage: { getItem: name => store.get(name) ?? null, setItem: (name, value) => store.set(name, value), removeItem: name => store.delete(name) },
+    document, location, history, fetch, innerWidth: 800, innerHeight: 600,
+    requestAnimationFrame: work => isMoving && frames.push(work),
+    performance: { now: () => clock },
+    matchMedia: query => ({ matches: query.includes('reduced-motion') ? !isMoving : isPhone && !query.includes('dark'), addEventListener() {} }),
+    getComputedStyle: () => ({ backgroundColor: 'white' }), navigator: { platform: 'Linux' },
+    localStorage: storageOf(store), sessionStorage: storageOf(tab),
     addEventListener: (name, fn) => { listeners[name] = fn },
     setTimeout: (fn, ms) => { timers.set(++timer, { fn, ms }); return timer },
     clearTimeout: id => timers.delete(id),
@@ -93,9 +106,25 @@ async function open({ hash = `#${FIRST}`, key = '' } = {}) {
   }
   new Function(...Object.keys(names), script)(...Object.values(names))
   p.settle = () => sleep(5)
+  p.frame = (ms = 16) => {
+    clock += ms
+    for (const work of frames.splice(0)) work(clock)
+  }
+  p.terms = () => ids.turns.all('button').filter(one => one.classList.contains('term'))
+  p.press = (id, key, more) => {
+    const e = { key, target: ids[id], preventDefault() { e.isStopped = true }, ...more }
+    ids[id].on.keydown?.(e)
+    if (!e.isStopped) listeners.keydown(e)
+    return e
+  }
+  p.type = text => {
+    ids.question.value = text
+    ids.question.on.input()
+  }
   /** Lets the chat's next look come round. */
   p.poll = async () => {
-    const [id, { fn, ms }] = [...timers].at(-1)
+    // Leaving out the one that watches whether an open line has gone quiet.
+    const [id, { fn, ms }] = [...timers].filter(([, one]) => one.ms !== 20_000).at(-1)
     timers.delete(id)
     fn()
     await p.settle()
@@ -169,11 +198,11 @@ test('a question is asked, its answer shown as it is written, then as it was sav
   assert.match(p.ids.state.textContent, /Sending/)
   p.chat = { ...p.chat, state: 'answering', partial: 'It is a **lock**, see [[Semap' }
   assert.equal(await p.poll(), 500)
-  assert.equal(p.ids.live.textContent, 'It is a lock, see ')
+  assert.equal(p.ids.turns.lastChild.querySelector('.text').textContent, 'It is a lock, see ')
   p.chat = { version: 'v3', turns: [...p.chat.turns, turn('assistant', 'See [[Semaphore]] and [[Nope]].')], state: 'saved', reason: '', partial: '' }
   await p.poll()
-  assert.equal(p.ids.live.textContent, '')
-  assert.deepEqual(p.ids.turns.all('button').map(one => [one.textContent, one.className]), [['Semaphore', 'term'], ['Nope', 'term is-new']])
+  assert.equal(p.ids.turns.kids.length, 2)
+  assert.deepEqual(p.terms().map(one => [one.textContent, one.className]), [['Semaphore', 'term'], ['Nope', 'term is-new']])
   assert.equal(p.ids.state.textContent, '')
 })
 
@@ -219,7 +248,7 @@ test('what is typed for one project never goes to another', async () => {
   assert.equal(p.ids.chat.hidden, false)
   assert.equal(p.ids.question.value, '')
   assert.equal(p.ids.makeTitle.value, '')
-  assert.equal(p.ids.new.isOpen, false)
+  assert.equal(p.ids.new.open, false)
   await p.ask('about the second')
   assert.deepEqual(p.sent('/ask').map(one => [one.path, one.headers['x-concepts-run']]), [[`/ask?place=${SECOND}`, 'run-2']])
 
@@ -266,7 +295,7 @@ test('a new term, and a title, are made and then opened', async () => {
   await p.read('mutex')
   p.answers['/new'] = [200, { id: 'dead-lock' }]
   p.data = graph({ nodes: [...p.data.nodes, node('dead-lock')] })
-  const [term] = p.ids.turns.all('button')
+  const [term] = p.terms()
   term.on.click()
   term.on.click()
   await p.settle()
@@ -288,7 +317,7 @@ test('a new term, and a title, are made and then opened', async () => {
   await make('Semaphore', 'why?')
   assert.deepEqual(p.sent('/new')[1].body, { title: 'Semaphore', quote: '', question: 'why?' })
   assert.equal(p.ids.newState.textContent, 'no room')
-  assert.equal(p.ids.new.isOpen, true)
+  assert.equal(p.ids.new.open, true)
 })
 
 test('a tap opens a concept; a drag, a pinch or a cancelled touch does not', async () => {
@@ -368,7 +397,7 @@ test('the page opens on the list, and says of each project how it is', async () 
   p.list = p.list.map(one => ({ ...one, isOnline: false }))
   await p.look()
   assert.notEqual(p.ids.projects.kids[0], row)
-  assert.equal(focused, p.ids.projects.kids[0].kids[0])
+  assert.equal(p.document.activeElement, p.ids.projects.kids[0].kids[0])
 })
 
 test('an empty list says how to get the first concept', async () => {
@@ -384,7 +413,7 @@ test('a project opens from the list, and the way back is ‹ Projects or the bro
   p.ids.projects.kids[0].kids[0].on.click()
   await p.settle()
   assert.deepEqual([p.location.hash, p.ids.list.hidden, p.ids.top.hidden, p.document.title], [`#${FIRST}`, true, false, 'first · concepts'])
-  assert.equal(focused, p.ids.home)
+  assert.equal(p.document.activeElement, p.ids.home)
   assert.equal(p.ids.status.textContent, '● Online')
   p.pointer('down', 1, 10, 10, p.ids.nodes.kids[0])
   p.pointer('up', 1, 10, 10, p.ids.nodes.kids[0])
@@ -394,7 +423,7 @@ test('a project opens from the list, and the way back is ‹ Projects or the bro
   assert.deepEqual([p.location.hash, p.ids.chat.hidden, p.ids.list.hidden], [`#${FIRST}`, true, true])
   await p.back()
   assert.deepEqual([p.location.hash, p.ids.list.hidden, p.ids.nodes.kids.length, p.document.title], ['', false, 0, 'Concept map'])
-  assert.equal(focused, p.ids.projects.kids[0].kids[0])
+  assert.equal(p.document.activeElement, p.ids.projects.kids[0].kids[0])
   await p.go(FIRST)
   p.ids.home.on.click()
   await p.settle()
@@ -429,14 +458,14 @@ test('a project that goes offline while it is open can be read, and nothing aske
   await p.look()
   assert.match(p.ids.said.textContent, /Open Claude Code in this project to ask/)
   assert.equal(p.ids.chat.hidden, false)
-  assert.deepEqual(p.ids.turns.all('button').map(one => one.textContent), ['Semaphore'])
+  assert.deepEqual(p.terms().map(one => one.textContent), ['Semaphore'])
   p.ids.ask.on.submit({ preventDefault() {} })
   await p.settle()
   assert.equal(p.sent('/ask').length, 0)
   p.data = graph({ run: 'run-3' })
   await p.look()
   assert.deepEqual([p.ids.question.disabled, p.ids.question.value, p.ids.offline.hidden, p.ids.send.disabled], [false, 'half a quest', true, false])
-  assert.deepEqual(p.ids.turns.all('button').map(one => one.textContent), ['Semaphore', 'Nope'])
+  assert.deepEqual(p.terms().map(one => one.textContent), ['Semaphore', 'Nope'])
 })
 
 test('an empty project can get its first concept, and one whose session ends leads back to the list', async () => {
@@ -468,14 +497,14 @@ test('an empty project can get its first concept, and one whose session ends lea
   await q.look()
   q.data = data
   await q.poll()
-  assert.deepEqual([q.location.hash, q.ids.new.isOpen, q.ids.makeTitle.value], [`#${FIRST}`, true, 'Half a ti'])
+  assert.deepEqual([q.location.hash, q.ids.new.open, q.ids.makeTitle.value], [`#${FIRST}`, true, 'Half a ti'])
   q.data = {}
   q.list = []
   await q.look()
   await q.look()
   assert.equal(q.location.hash, `#${FIRST}`)
   assert.equal(await q.poll(), 1500)
-  assert.deepEqual([q.location.hash, q.ids.list.hidden, q.ids.top.hidden, q.ids.new.isOpen], ['', false, true, false])
+  assert.deepEqual([q.location.hash, q.ids.list.hidden, q.ids.top.hidden, q.ids.new.open], ['', false, true, false])
   assert.match(q.ids.said.textContent, /^first is no longer listed\. Its session closed/)
 })
 
@@ -493,10 +522,277 @@ test('a project is hidden from the list and brought back', async () => {
   assert.deepEqual(p.sent('/hide').map(one => [one.path, one.body]), [[`/hide?place=${FIRST}`, { isHidden: true }]])
   assert.deepEqual([p.rows(), p.ids.none.textContent, p.ids.more.textContent], [[], 'All your projects are hidden.', 'Show 1 hidden project'])
   assert.match(p.ids.said.textContent, /not deleted/)
-  assert.equal(focused, p.ids.listTitle)
+  assert.equal(p.document.activeElement, p.ids.listTitle)
   await press(p.ids.more)
   assert.equal(p.ids.more.attrs['aria-expanded'], 'true')
   assert.match(p.rows()[0].at(-1), /hidden$/)
   await press(p.ids.projects.kids[0].kids[1])
   assert.deepEqual(p.sent('/hide')[1].body, { isHidden: false })
+})
+
+test('an answer is heard over an open line, let out bit by bit, and is the same piece of the page when it is saved', async () => {
+  const p = await open({ key: KEY, isMoving: true })
+  p.lines = []
+  await p.read('mutex')
+  // The line is open only while an answer is being written.
+  assert.equal(p.lines.length, 0)
+  p.chat = { version: 'v2', turns: [turn('user', 'why?')], state: 'asked', reason: '', partial: '' }
+  await p.ask('why?')
+  assert.equal(p.lines.length, 1)
+  assert.equal(p.sent('/stream')[0].headers['x-concepts-token'], KEY)
+  assert.ok(!p.sent('/stream')[0].path.includes(KEY))
+  const live = p.ids.turns.lastChild
+  assert.match(live.textContent, /Sending/)
+  const [line] = p.lines
+  line.send({ state: 'answering', at: 0, add: '' })
+  await p.settle()
+  assert.match(live.textContent, /Thinking/)
+  // While the line is up the page asks seldom.
+  assert.equal([...p.timers].filter(([, one]) => one.ms === 500).length, 0)
+
+  const whole = 'It is a **lock** around a value, see [[Semaphore]].\n\n```rust\nlet guard = lock.lock();\n```\n\nThat is all.'
+  const body = live.querySelector('.text')
+  const seen = []
+  for (let at = 0; at < whole.length; at += 9) {
+    line.send({ state: 'answering', at, add: whole.slice(at, at + 9) })
+    await p.settle()
+    for (let i = 0; i < 6; i++) {
+      p.frame()
+      seen.push(body.textContent)
+    }
+  }
+  const steps = seen.map((text, i) => text.length - (seen[i - 1] ?? '').length)
+  assert.ok(Math.max(...steps) < 25 && steps.filter(Boolean).length > 12, steps.join(' '))
+  assert.ok(!seen.some(text => /[*`[\]]/.test(text)), seen.find(text => /[*`[\]]/.test(text)))
+  const [first] = body.kids
+  p.chat = { version: 'v3', turns: [turn('user', 'why?'), turn('assistant', whole)], state: 'saved', reason: '', partial: '' }
+  line.send({ state: 'saved', at: 0, add: '' })
+  line.end()
+  await p.settle()
+  for (let i = 0; i < 90; i++) p.frame()
+  assert.equal(p.ids.turns.lastChild, live)
+  assert.equal(body.kids[0], first)
+  assert.deepEqual([p.ids.turns.kids.length, live.classList.contains('is-live')], [2, false])
+  assert.match(body.textContent, /^It is a lock around a value, see Semaphore\.RustCopylet guard = lock\.lock\(\);That is all\.$/)
+  assert.equal(p.sent('/stream').length, 1)
+})
+
+test('when the open line breaks, asking now and then takes over', async () => {
+  const p = await open({ key: KEY })
+  p.lines = []
+  await p.read('mutex')
+  p.chat = { version: 'v2', turns: [turn('user', 'why?')], state: 'answering', reason: '', partial: 'It is' }
+  await p.ask('why?')
+  for (let i = 0; i < 6; i++) {
+    p.lines.at(-1).send({ state: 'answering', at: 0, add: 'It is' })
+    await p.settle()
+    p.lines.at(-1).end()
+    await p.settle()
+  }
+  // Tried again, but not for ever.
+  assert.equal(p.lines.length, 3)
+  p.chat = { ...p.chat, partial: 'It is a lock.' }
+  assert.equal(await p.poll(), 500)
+  assert.equal(p.ids.turns.lastChild.querySelector('.text').textContent, 'It is a lock.')
+  // Leaving the concept leaves the line.
+  p.lines = []
+  await p.read('sem')
+  await p.go(FIRST)
+  assert.equal(p.ids.chat.hidden, true)
+})
+
+test('what a session cannot do is not offered: one of 0.4.0 says nothing of it', async () => {
+  const p = await open({ key: KEY })
+  p.chat = { ...p.chat, state: 'answering', partial: 'It' }
+  await p.read('mutex')
+  assert.deepEqual([p.ids.stop.hidden, p.ids.unclear.hidden, p.ids.send.hidden, p.ids.send.disabled], [true, true, false, true])
+  p.data = graph({ can: ['stop', 'unclear'] })
+  p.chat = { ...p.chat, can: ['stop', 'unclear'] }
+  await p.look()
+  assert.deepEqual([p.ids.stop.hidden, p.ids.unclear.hidden, p.ids.send.hidden], [false, false, true])
+  p.ids.stop.on.click()
+  p.ids.unclear.on.click()
+  await p.settle()
+  assert.deepEqual(p.sent('/stop').map(one => [one.path, one.method, one.headers['x-concepts-run']]), [[`/stop?place=${FIRST}&id=mutex`, 'POST', 'run-1']])
+  assert.deepEqual(p.sent('/unclear').map(one => [one.path, one.body]), [[`/unclear?place=${FIRST}&id=mutex`, { isUnclear: true }]])
+  assert.equal(p.ids.unclear.attrs['aria-pressed'], 'true')
+  p.data = graph({ run: '', nodes: [node('mutex', { isUnclear: true })] })
+  p.chat = { ...p.chat, can: [], state: '' }
+  await p.look()
+  assert.deepEqual([p.ids.stop.hidden, p.ids.unclear.hidden], [true, true])
+  assert.match(p.ids.counts.textContent, /^Still unclear/)
+})
+
+test('a page whose hub is gone says so once, and goes on when it is back', async () => {
+  const p = await open({ key: KEY })
+  p.isGone = true
+  await p.look()
+  assert.deepEqual([p.ids.status.textContent, p.ids.status.classList.contains('is-online')], ['○ Not connected', false])
+  assert.match(p.ids.said.textContent, /Nothing answers/)
+  p.isGone = false
+  await p.read('mutex')
+  p.isGone = true
+  await p.look()
+  await p.poll()
+  assert.equal(p.ids.said.textContent, '')
+  assert.match(p.ids.state.textContent, /Nothing answers/)
+  p.isGone = false
+  await p.look()
+  await p.poll()
+  assert.deepEqual([p.ids.status.textContent, p.ids.said.textContent, p.ids.state.textContent], ['● Online', '', ''])
+})
+
+test('half a question waits with its concept until the tab closes, and none in another project', async () => {
+  const p = await open({ key: KEY })
+  await p.read('mutex')
+  p.type('half a quest')
+  await p.read('sem')
+  assert.equal(p.ids.question.value, '')
+  await p.read('mutex', SECOND)
+  assert.equal(p.ids.question.value, '')
+  await p.read('mutex')
+  assert.equal(p.ids.question.value, 'half a quest')
+  // The same tab, loaded anew.
+  const again = await open({ hash: `#${FIRST}/mutex`, key: KEY, store: p.store, tab: p.tab })
+  assert.equal(again.ids.question.value, 'half a quest')
+  await again.ask('half a quest')
+  assert.equal([...p.tab.keys()].length, 0)
+  again.type('not for the next one')
+  again.key = 'n'.repeat(43)
+  await again.look()
+  assert.deepEqual([[...again.tab], [...again.store.keys()].filter(name => /key|places|folded/.test(name))], [[], []])
+  for (const id of ['title', 'summary', 'quote', 'near', 'turns', 'outline', 'project']) assert.equal(again.ids[id].textContent, '', id)
+})
+
+test('Enter sends from a keyboard, and makes a new line on a phone', async () => {
+  for (const isPhone of [false, true]) {
+    const p = await open({ key: KEY, isPhone })
+    await p.read('mutex')
+    p.type('why?')
+    p.press('question', 'Enter', { shiftKey: true })
+    p.press('question', 'Enter', { isComposing: true })
+    await p.settle()
+    assert.equal(p.sent('/ask').length, 0)
+    const { isStopped } = p.press('question', 'Enter')
+    await p.settle()
+    assert.deepEqual([p.sent('/ask').length, !!isStopped], isPhone ? [0, false] : [1, true])
+  }
+})
+
+test('a phone begins with the outline, any other with the map, and a choice is remembered', async () => {
+  const nodes = [node('mutex', { visited: 2 }), node('sem', { parent: 'mutex', isUnclear: true, due: 1, title: '<i>Sem</i>' }), node('permit', { parent: 'sem' }), node('fence', { visited: 9 }), node('a', { parent: 'b' }), node('b', { parent: 'a' })]
+  const p = await open({ key: KEY })
+  assert.deepEqual([p.ids.ground.hidden, p.ids.outline.hidden], [false, true])
+  const q = await open({ key: KEY, isPhone: true })
+  q.data = graph({ nodes })
+  await q.look()
+  assert.deepEqual([q.ids.ground.hidden, q.ids.outline.hidden, q.ids.backTo.textContent], [true, false, 'Outline'])
+  // The last opened come first, and a loop of parents is shown rather than lost.
+  const titles = () => q.ids.outline.querySelectorAll('.title').map(one => one.textContent)
+  assert.deepEqual(titles(), ['fence', 'mutex', '<i>Sem</i>uncleardue', 'permit', 'a', 'b'])
+  assert.equal(q.ids.outline.all('i').length, 0)
+  q.ids['fold-mutex'].on.click()
+  assert.deepEqual(titles(), ['fence', 'mutex2 under it', 'a', 'b'])
+  q.ids['row-mutex'].on.click()
+  await q.settle()
+  assert.equal(q.ids.title.textContent, 'mutex')
+  assert.deepEqual([q.ids.outline.inert, q.ids['row-mutex'].attrs['aria-current']], [true, 'true'])
+  await q.back()
+  assert.equal(q.document.activeElement, q.ids['row-mutex'])
+  q.ids.asMap.on.click()
+  assert.deepEqual([q.ids.ground.hidden, q.ids.nodes.kids.length], [false, 6])
+  const again = await open({ key: KEY, isPhone: true, store: q.store })
+  assert.equal(again.ids.ground.hidden, false)
+})
+
+test('a concept that was moved is there the next time, in its own project alone', async () => {
+  const p = await open({ key: KEY })
+  const spot = (q, i = 0) => q.ids.nodes.kids[i].attrs.transform.match(/-?[\d.]+/g).map(Number)
+  const [x, y] = spot(p)
+  p.pointer('down', 1, 10, 10, p.ids.nodes.kids[0])
+  p.pointer('move', 1, 110, 60, p.ids.nodes.kids[0])
+  p.pointer('up', 1, 110, 60, p.ids.nodes.kids[0])
+  const moved = spot(p)
+  assert.ok(Math.hypot(moved[0] - x, moved[1] - y) > 60)
+  const again = await open({ key: KEY, store: p.store })
+  assert.deepEqual(spot(again), moved.map(Math.round))
+  await again.go(SECOND)
+  assert.deepEqual(spot(again), [x, y])
+  // What is kept there may have been spoilt.
+  p.store.set(`concepts-places-${FIRST}`, '{"mutex":["x",null],"sem":7}')
+  assert.ok(spot(await open({ key: KEY, store: p.store })).every(Number.isFinite))
+})
+
+test('find leads to a concept, another project or a new concept, by keyboard alone', async () => {
+  const p = await open({ key: KEY })
+  p.list = [listed(), listed({ place: SECOND, name: '<b>second</b>' })]
+  p.data = graph({ nodes: [node('mutex', { title: 'Mutex' }), node('sem', { title: 'Counting lock', aliases: ['Semaphore'] })] })
+  await p.look()
+  const search = async text => {
+    if (!p.ids.finder.open) p.press('home', '/')
+    await p.settle()
+    p.ids.find.value = text
+    p.ids.find.on.input()
+    return p.ids.hits.querySelectorAll('.title').map(one => one.textContent)
+  }
+  assert.deepEqual(await search('sema'), ['Counting lock', 'New concept "sema"'])
+  p.press('find', 'Enter')
+  await p.settle()
+  assert.deepEqual([p.location.hash, p.ids.finder.open], [`#${FIRST}/sem`, false])
+  assert.deepEqual(await search('mutex'), ['Mutex'])
+  assert.deepEqual(await search('sec'), ['<b>second</b>', 'New concept "sec"'])
+  assert.equal(p.ids.hits.all('b').length, 0)
+  p.press('find', 'ArrowDown')
+  assert.equal(p.ids.find.attrs['aria-activedescendant'], 'hit-1')
+  p.press('find', 'Enter')
+  assert.deepEqual([p.ids.new.open, p.ids.makeTitle.value], [true, 'sec'])
+  p.ids.cancel.on.click()
+  await search('sec')
+  p.press('find', 'Enter')
+  await p.settle()
+  assert.equal(p.location.hash, `#${SECOND}`)
+  // A slash in a question is a slash.
+  await p.read('mutex', SECOND)
+  p.press('question', '/')
+  assert.ok(!p.ids.finder.open)
+})
+
+test('a new term in an answer that is not saved yet is sent with its passage', async () => {
+  const p = await open({ key: KEY })
+  await p.read('mutex')
+  p.chat = { ...p.chat, state: 'answering', partial: 'First.\n\nWatch out for a [[Dead lock]] here.' }
+  await p.poll()
+  const [term] = p.terms()
+  term.on.click({ currentTarget: term })
+  await p.settle()
+  assert.deepEqual(p.sent('/new')[0].body, { title: 'Dead lock', parent: 'mutex', quote: 'Watch out for a Dead lock here.' })
+})
+
+test('a reader who is elsewhere is told of what is new, and led there', async () => {
+  const p = await open({ key: KEY })
+  await p.read('mutex')
+  const { talk, latest } = p.ids
+  assert.equal(latest.hidden, true)
+  talk.scrollTop = 100
+  p.chat = { ...p.chat, state: 'answering', partial: 'one' }
+  await p.poll()
+  assert.deepEqual([talk.scrollTop, latest.hidden], [100, false])
+  latest.on.click()
+  assert.equal(talk.scrollTop, 1000)
+  talk.on.scroll()
+  assert.equal(latest.hidden, true)
+})
+
+test('the theme is the system\'s until one is chosen, and is remembered', async () => {
+  const p = await open({ key: KEY })
+  const [button] = p.document.querySelectorAll('.theme')
+  const theme = q => q.document.documentElement.dataset.theme
+  assert.equal(theme(p), '')
+  const seen = [1, 2, 3].map(() => {
+    button.on.click()
+    return [theme(p), p.store.get('concepts-theme') ?? '']
+  })
+  assert.deepEqual(seen, [['light', 'light'], ['dark', 'dark'], ['', '']])
+  p.store.set('concepts-theme', 'dark')
+  assert.equal(theme(await open({ key: KEY, store: p.store })), 'dark')
 })

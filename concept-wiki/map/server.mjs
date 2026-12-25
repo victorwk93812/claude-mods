@@ -9,6 +9,8 @@
 //   { open: id }                                    show a concept in the terminal
 //   { ask: { id, question } }
 //   { make: { job, title, quote, question, parent } }
+//   { stop: id }                                    end the answer that is being written
+//   { unclear: { id, isUnclear } }
 // and reads:
 //   { claim: true }                                 /concepts map was run
 //   { id, state, reason, text }                     how an answer is going
@@ -29,8 +31,8 @@ const seat = takeSeat({
   run: randomBytes(12).toString('base64url'),
   onAddress: address => say({ address }),
   onWaiting: note => say({ address: null, note }),
-  onOrder({ open, ask, make }) {
-    if (open || ask || make) say({ open, ask, make })
+  onOrder({ open, ask, make, stop, unclear }) {
+    if (open || ask || make || stop || unclear) say({ open, ask, make, stop, unclear })
   },
   onFailure(error) {
     console.error(error.message)
