@@ -1,20 +1,16 @@
 // What the browser gets. It names a project by its place, never by a path, and
 // what it asks goes to the one session it names by `run`.
 import { randomBytes } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
 
 import { chatOf, countsOf, graphOf, hasConcepts, text } from './concepts.mjs'
 import { isSame, readKey } from './key.mjs'
 import { TOO_MANY } from './members.mjs'
+import { icon, manifest, page } from './page.mjs'
 import { tellApart, unlisted } from './projects.mjs'
 import { slug } from './text.mjs'
 
 const MAX_BODY = 16 * 1024
 const OFFLINE = 'This project is offline. Open Claude Code in it to ask.'
-
-const beside = name => readFile(new URL(name, import.meta.url), 'utf8')
-const shared = (await beside('./text.mjs')).replace(/^export /gm, '')
-const page = (await beside('./index.html')).replace('/* __SHARED__ */', () => shared)
 const UNABLE = 'The session in this project has an older version of this mod, which cannot do that. Restart it.'
 // So often a line says that it is still there, and looks whether its key is still the one.
 const SIGN_MS = 5000
@@ -133,9 +129,12 @@ export function webHandler({ projects, members, isKnown }) {
     if (route === 'GET /') {
       const nonce = randomBytes(16).toString('base64')
       return reply(200, page.replaceAll('__NONCE__', nonce), 'text/html; charset=utf-8', {
-        'content-security-policy': `default-src 'none'; connect-src 'self'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+        'content-security-policy': `default-src 'none'; connect-src 'self'; img-src 'self'; manifest-src 'self'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
       })
     }
+
+    if (route === 'GET /icon.svg') return reply(200, icon, 'image/svg+xml')
+    if (route === 'GET /manifest.webmanifest') return reply(200, manifest, 'application/manifest+json')
 
     // A header another site can't set without asking, which nothing here allows.
     // The key is read each time, so a new one counts at once.

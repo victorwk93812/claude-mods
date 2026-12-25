@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { oldSession } from './check/old.mjs'
-import { ends, filesOf, hubOf, isAlive, kill9, mapFolder, pids, readList, second, serve, service, shared, top, until } from './check/world.mjs'
+import { call, ends, filesOf, hubOf, isAlive, kill9, mapFolder, pids, readList, second, serve, service, shared, top, until } from './check/world.mjs'
+import { icon, page } from './page.mjs'
 import { version } from './version.mjs'
 
 const serviceUp = at => until(async () => {
@@ -107,7 +108,14 @@ test('install sets the service up from files of its own, again to update it, and
   assert.ok(unit.includes(`Environment="XDG_STATE_HOME=${at.state}"\n`))
   assert.match(unit, /^Restart=on-failure$/m)
   assert.match(unit, /^NoNewPrivileges=yes$/m)
-  assert.ok(!(await readdir(join(home, 'map'))).some(name => name.includes('check')))
+  assert.ok(!(await readdir(join(home, 'map'), { recursive: true })).some(name => name.includes('check')))
+  // The copy has every part of the page: it serves the same one.
+  const bare = ({ text }) => text.replace(/nonce="[^"]+"/g, '')
+  const served = await call(at.port, '/')
+  assert.equal(served.status, 200)
+  assert.equal(bare(served), page.replaceAll('nonce="__NONCE__"', ''))
+  assert.ok(bare(served).length > 50_000)
+  assert.equal((await call(at.port, '/icon.svg')).text, icon)
   assert.equal((await s.heard(said => said.address?.service === 'other')).address.local, s.address.local)
   // The plugin's own folder can go.
   await rm(join(code, '..'), { recursive: true })
