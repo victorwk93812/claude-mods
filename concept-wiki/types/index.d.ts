@@ -38,6 +38,8 @@ export type Ui = {
   isMuted: boolean
   /** How many concepts this run of the review is past. */
   reviewed: number
+  /** What is folded out in the map's view. */
+  opened: string[]
 }
 
 export type Live = Record<string, { text: string; kind: 'chat' | 'dig' }>

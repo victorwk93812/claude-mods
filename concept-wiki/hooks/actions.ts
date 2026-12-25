@@ -20,6 +20,13 @@ export function later(io: Host, work: () => Promise<unknown>): void {
 export const go = (io: Host, change: (now: Ui) => Partial<Ui>) =>
   io.state.ui.set(now => ({ ...now, ...change(now) }))
 
+/** Folds a part of the map's view out or in. What comes out is brought into sight. */
+export async function fold(io: Host, part: string): Promise<void> {
+  const isOpen = (await io.state.ui.get()).opened.includes(part)
+  await go(io, ({ opened }) => ({ opened: isOpen ? opened.filter(one => one !== part) : [...opened, part] }))
+  if (!isOpen) void io.ui.scroll({ to: { key: `out-${part}` }, in: PANE }).catch(() => undefined)
+}
+
 export const openPane = (io: Host) => io.ui.open({ id: PANE, title: 'Concepts', columns: 64, focus: true })
 
 const turn = (role: Turn['role'], text: string, kind: Turn['kind'] = 'chat'): Turn => ({
@@ -424,6 +431,10 @@ export async function showMap(io: Host): Promise<string> {
   if (now.state !== 'up') return 'The map is starting. Its address will be in the Concepts pane.'
   return inChat(now, await io.isOverSsh())
 }
+
+/** Goes to the map as it is, or starts it when there is none to see. */
+export const openMap = (io: Host): Promise<unknown> =>
+  mapNow.state === 'up' ? go(io, () => ({ view: 'map' })) : showMap(io)
 
 // The address the person said is their own computer's, for as long as this session lasts.
 let trusted = ''

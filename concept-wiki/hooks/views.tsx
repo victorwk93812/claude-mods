@@ -21,7 +21,7 @@ export async function drawPane(io: Host, e: PaneInput, t: Table) {
   if (view === 'review') return drawReview(io, size, t)
   if (view === 'brief') return drawBrief(io, size, t)
   if (view === 'docs') return drawDocs(io, size, t)
-  if (view === 'map' || view === 'code') return drawMap(io, e, t)
+  if (view === 'map' || view === 'code') return drawMap(io, size, t)
   return drawGraph(io, size, t)
 }
 

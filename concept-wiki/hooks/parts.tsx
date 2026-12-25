@@ -1,4 +1,4 @@
-import type { Elements, RenderElement, RenderInput } from 'claude-code'
+import type { Elements, RenderElement, RenderInput, UiPressArgument } from 'claude-code'
 
 import type { ConceptNode, Graph } from '../types'
 import type { Host } from './host'
@@ -11,8 +11,8 @@ import { columnsOf, cutTo } from './room'
 
 export type PaneInput = RenderInput<'Pane'>
 export type Table = Elements['terminal']
-type Drawn = RenderElement | false | undefined
-type Press = () => void | Promise<unknown>
+export type Drawn = RenderElement | false | undefined
+type Press = (press: UiPressArgument) => void | Promise<unknown>
 
 export type Size = {
   columns: number
@@ -97,7 +97,7 @@ export function tabs(io: Host, t: Table, size: Size, open: Tab, due: number, fac
   const { Box, Button, Text } = t
   const views: { key: Tab; word: string; count?: number; go: Press }[] = [
     { key: 'graph', word: 'Concepts', go: () => act.go(io, () => ({ view: 'graph', stack: [] })) },
-    { key: 'map', word: 'Map', go: () => act.later(io, () => act.showMap(io)) },
+    { key: 'map', word: 'Map', go: () => act.later(io, () => act.openMap(io)) },
     { key: 'review', word: 'Review', count: due, go: () => act.later(io, () => act.openReview(io)) },
     { key: 'brief', word: 'Brief', go: () => act.showBrief(io) },
   ]

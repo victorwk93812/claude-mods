@@ -153,7 +153,7 @@ test('on the own computer the address here comes first, and what is not needed s
     '○ Your own computer, over SSH: not seen yet',
   ])
   const said = await m.all()
-  for (const part of ['This project is online on server.', LOCAL, SERVE, `Host server\n  LocalForward 4748 ${SOCKET}`, `#key=${KEY}`]) expect(said).toContain(part)
+  for (const part of ['This project is online on server.', LOCAL, SERVE, `Host server\n  LocalForward 4748 ${SOCKET}`]) expect(said).toContain(part)
   expect(said.join('\n')).toContain('Only if you connect to this machine over SSH.')
   expect(await m.has('copy-ssh')).toBe(false)
   expect(await m.copied('link-local')).toBe(signedIn(LOCAL))
@@ -199,9 +199,11 @@ test('once SSH is seen to work it comes first, with its own port and no more of 
   expect(await m.ways()).toEqual([
     '✓ Your own computer, over SSH: working now',
     '✓ A browser on this machine: ready',
-    '○ Through your own computer to your tailnet, a phone too: not seen yet',
+    '○ Through your own computer to your tailnet, a phone too: not set up',
   ])
   expect(await m.copied('link-ssh')).toBe(signedIn('http://127.0.0.1:4760/'))
+  expect(await m.has('copy-relay')).toBe(false)
+  await m.ui.press({ key: 'how-relay' })
   expect(await m.copied('copy-relay')).toBe(RELAY_SERVE)
   expect((await m.all()).join()).not.toContain('LocalForward')
   await m.print(up({ ...at, far: 'before' }))
@@ -259,12 +261,19 @@ test('the QR code shows after a press alone, and goes with the view', async ($, 
   await m.ui.redraw({ ...PANE.props, bodyColumns: 44 })
   expect(await isDrawn()).toBe(false)
   expect((await m.all()).join()).toContain('needs a pane 45 columns wide, and this one has 44')
-  await m.ui.redraw({ ...PANE.props, bodyColumns: 45 })
+  await m.ui.redraw({ ...PANE.props, bodyColumns: 45, scroll: { offset: 0, bodyRows: 25 } })
+  expect(await isDrawn()).toBe(false)
+  expect((await m.all()).join()).toContain('needs a pane 26 rows high, and this one has 25')
+  await m.ui.redraw({ ...PANE.props, bodyColumns: 45, scroll: { offset: 0, bodyRows: 26 } })
   expect(await isDrawn()).toBe(true)
   await m.ui.press({ key: 'hide' })
   expect([await isDrawn(), await m.has('code')]).toEqual([false, true])
   // Whatever else is shown, it is not there when the map is shown again.
-  for (const leave of [() => m.ui.press({ key: 'graph' }), () => m.print({ open: 'mutex' })]) {
+  const toList = async () => {
+    await m.ui.press({ key: 'map' })
+    await m.ui.press({ key: 'graph' })
+  }
+  for (const leave of [toList, () => m.print({ open: 'mutex' })]) {
     await m.ui.press({ key: 'code' })
     expect(await isDrawn()).toBe(true)
     await leave()
@@ -308,6 +317,58 @@ test('a copy that fails is said', async ($, on) => {
   await m.ui.press({ key: 'link-local' })
   expect(m.w.toasts).toHaveLength(1)
   expect(m.w.toasts[0]).not.toContain(KEY)
+  // The address can be selected instead, and now the key as well.
+  expect(await m.all()).toContain(`#key=${KEY}`)
+  await m.ui.press({ key: 'link-local' })
+  expect(await m.all()).toContain(`#key=${KEY}`)
+  await m.ui.unmount()
+})
+
+test('the key is in the pane only once it is folded out, and what keeps it safe always', async ($, on) => {
+  const m = await mapped($, on)
+  const said = async () => (await m.all()).join('\n')
+  expect(await said()).not.toContain(KEY)
+  expect(await said()).toContain('Keep the link to yourself')
+  await m.ui.press({ key: 'how-key' })
+  expect(await m.all()).toContain(`#key=${KEY}`)
+  await m.ui.press({ key: 'how-key' })
+  expect(await said()).not.toContain(KEY)
+  await m.ui.unmount()
+})
+
+test('once one way leads here from elsewhere, the others are a line each, and open in place', async ($, on) => {
+  const m = await mapped($, on, { tailscale: 'none', serve: SERVE }, OVER_SSH)
+  const folds = async () => (await m.ui.findAll({ type: 'Button' })).map((one: { key: string }) => one.key).filter((key: string) => /^how-(?!key)/.test(key))
+  expect([await folds(), await m.has('copy-ssh'), await m.has('copy-serve')]).toEqual([[], true, true])
+  await m.print(up(TAILNET))
+  expect(await m.ways()).toEqual([
+    '✓ Any device in your tailnet, a phone too: ready',
+    '✓ A browser on this machine: ready',
+    '○ Your own computer, over SSH: not set up',
+  ])
+  expect([await folds(), await m.has('copy-ssh'), await m.has('link-ssh')]).toEqual([['how-ssh'], false, false])
+  await m.ui.press({ key: 'how-ssh' })
+  expect(await m.copied('copy-config')).toBe(`Host server\n  LocalForward 4748 ${SOCKET}`)
+  expect(await m.copied('link-ssh')).toBe(signedIn(FAR))
+  await m.ui.press({ key: 'how-ssh' })
+  expect(await m.has('copy-config')).toBe(false)
+  // What needs a look is never folded away, and a name that waits for a word is no way yet.
+  await m.print(up({ ...TAILNET, sshNote: 'SSH has no socket here.', config: '' }))
+  expect([await folds(), await m.has('copy-ssh')]).toEqual([[], true])
+  await m.print(up({ far: 'now', tailscale: 'public', serve: SERVE, relay: RELAY }))
+  expect([await folds(), await m.has('copy-serve'), await m.has('mine')]).toEqual([[], true, true])
+  await m.print(up({ tailscale: 'none', serve: SERVE, relay: RELAY }))
+  expect([await folds(), await m.has('copy-ssh'), await m.has('copy-serve')]).toEqual([[], true, true])
+  await m.ui.unmount()
+})
+
+test('going back to the map shows it as it is, and asks for nothing', async ($, on) => {
+  const m = await mapped($, on)
+  await m.ui.press({ key: 'graph' })
+  await m.ui.press({ key: 'map' })
+  await m.settle()
+  expect((await m.ways()).length).toBe(3)
+  expect(m.w.told).toEqual([])
   await m.ui.unmount()
 })
 
