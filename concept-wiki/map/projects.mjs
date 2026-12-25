@@ -16,6 +16,9 @@ const nameOf = folder => basename(folder) || folder
 export const isFolder = value =>
   typeof value === 'string' && value.length < 4096 && !value.includes('\0') && isAbsolute(value) && resolve(value) === value
 
+/** A project that is on the page only because a session is open in it. */
+export const unlisted = folder => ({ folder, name: nameOf(folder), seen: 0, isHidden: false, place: placeOf(folder) })
+
 /** Projects as a list to work on; `load` and `save` say where it is kept. */
 function listed(load, save) {
   let queue = Promise.resolve()

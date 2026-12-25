@@ -188,8 +188,7 @@ export async function serve({ dir = folder, port, state = join(top, `s${count++}
   if (!address) return s
   s.at = Number(new URL(address.local).port)
   const b = browser({ at: s.at, key: address.key, place: placeIn(dir) })
-  // The list is written while the session joins. One with no concepts is not in it.
-  if (await readdir(dir).catch(() => null)) b.run = (await until(async () => (await b.call('/data')).status === 200 && b.data(), 'the project')).run
+  b.run = (await until(async () => (await b.call('/data')).status === 200 && b.data(), 'the project')).run
   return Object.assign(s, b)
 }
 

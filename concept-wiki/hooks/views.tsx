@@ -376,7 +376,7 @@ async function drawMap(io: Host, t: Table) {
         <Box flexDirection="column" gap={1}>
           {held.note && <Text color="warning">{held.note}</Text>}
           {isEmpty
-            ? <Text>The page lists this project once it has a concept: add one with /concepts and a term. Bookmark the page:</Text>
+            ? <Text>This project is online on the page that lists all your projects. Make its first concept with New concept there, or here with /concepts and a term: from then on it stays listed. Bookmark the page:</Text>
             : <Text>This project is online on the page that lists all your projects. Bookmark it:</Text>}
           <Text bold>{address}</Text>
           <Text>Open this link once in each browser, to sign it in:</Text>

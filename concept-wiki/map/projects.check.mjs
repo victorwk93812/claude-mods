@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 import { folder, kill9, listIn, placeIn, project, readList, second, serve, shared, top, until } from './check/world.mjs'
 import { tellApart } from './projects.mjs'
@@ -22,7 +23,7 @@ test('a project is listed with what is in it, and kept when its session ends', a
   const listed = await until(async () => (await one.list()).find(p => p.name === 'busy' && !p.isOnline), 'offline')
   // A concept with no summary has nothing to review yet.
   assert.deepEqual({ ...listed, seen: 0 }, {
-    place: placeIn(busy), name: 'busy', where: '', isOnline: false, isHidden: false, seen: 0, counts: { concepts: 3, due: 1, unclear: 2 },
+    place: placeIn(busy), name: 'busy', where: '', isOnline: false, isHidden: false, canHide: true, seen: 0, counts: { concepts: 3, due: 1, unclear: 2 },
   })
   assert.ok(listed.seen >= from && listed.seen <= Date.now())
   // Read anew when it changes.
@@ -39,21 +40,56 @@ test('a project is listed with what is in it, and kept when its session ends', a
   three.child.kill()
 })
 
-test('a project with no concepts is listed once it has the first', async () => {
+test('the first concept of an empty project can be made from the page, and keeps it listed', async () => {
+  const at = await shared()
+  const hub = await serve(at)
   const empty = join(top, 'empty', '.concepts')
   await mkdir(join(top, 'empty'))
-  const s = await serve({ dir: empty })
-  assert.deepEqual(await s.list(), [])
-  assert.equal((await s.call('/data')).status, 404)
-  await mkdir(empty)
-  await until(async () => (await s.list()).length === 1, 'the project')
-  assert.equal((await s.data()).nodes.length, 0)
-  // It can have one made from the page then.
-  s.run = (await s.data()).run
-  const making = s.call('/new', { method: 'POST', body: '{"title":"A"}', headers: { 'x-concepts-run': s.run } })
-  s.tell({ made: { job: (await s.heard(said => said.make)).make.job, id: 'a' } })
-  assert.equal((await making).status, 200)
-  s.child.kill()
+  const s = await serve({ ...at, dir: empty })
+  const entry = async () => (await hub.list()).find(p => p.name === 'empty')
+  assert.deepEqual(await entry(), {
+    place: s.place, name: 'empty', where: '', isOnline: true, isHidden: false, canHide: false, seen: 0, counts: { concepts: 0, due: 0, unclear: 0 },
+  })
+  assert.deepEqual([(await s.data()).nodes, (await s.data()).run], [[], s.run])
+  assert.equal((await s.post('/hide', { isHidden: true })).status, 409)
+  assert.equal((await s.post('/ask', { id: 'mutex', question: 'why?' })).status, 404)
+  assert.equal((await s.post('/new', { title: 'A' }, { 'x-concepts-run': hub.run })).status, 412)
+
+  const making = s.post('/new', { title: 'Mutex' })
+  const { make } = await s.heard(said => said.make)
+  assert.equal(make.title, 'Mutex')
+  assert.deepEqual((await readList(at.state)).map(p => p.name), ['first-project'])
+  // As the session does it.
+  await project('empty')
+  s.tell({ made: { job: make.job, id: 'mutex', isAsking: true } })
+  assert.deepEqual([(await making).status, (await making).text], [200, '{"id":"mutex"}'])
+  assert.deepEqual((await s.data()).nodes.map(node => node.id), ['mutex'])
+  assert.equal((await s.chat()).state, 'asked')
+  await until(async () => (await readList(at.state)).length === 2, 'the project in the file')
+  assert.deepEqual([(await entry()).canHide, (await entry()).counts.concepts], [true, 1])
+  await kill9(s.child)
+  await until(async () => (await entry())?.isOnline === false, 'it to be offline')
+  assert.equal((await s.data()).nodes.length, 1)
+  hub.child.kill()
+})
+
+test('an empty project leaves the list with its session, and is never in the file', async () => {
+  const at = await shared()
+  const hub = await serve(at)
+  await mkdir(join(top, 'blank'))
+  const blank = { ...at, dir: join(top, 'blank', '.concepts') }
+  const one = await serve(blank)
+  const two = await serve(blank)
+  assert.equal((await hub.list()).length, 2)
+  // Long enough for the hub to have looked after its list.
+  await sleep(2500)
+  await kill9(one.child)
+  assert.equal((await two.call('/data')).status, 200)
+  await kill9(two.child)
+  await until(async () => (await hub.list()).length === 1, 'the list without it')
+  for (const [method, path] of [['GET', '/data'], ['POST', '/new'], ['POST', '/hide']]) assert.equal((await two.call(path, { method })).status, 404)
+  assert.deepEqual((await readList(at.state)).map(p => p.name), ['first-project'])
+  hub.child.kill()
 })
 
 test('a project is hidden and shown, online or not, and nothing of it is deleted', async () => {

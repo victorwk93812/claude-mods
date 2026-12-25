@@ -139,7 +139,7 @@
 const SVG = 'http://www.w3.org/2000/svg'
 const STORE = 'concepts-key'
 const LOST = 'Nothing answers here now. Open Claude Code in a project and run /concepts map.'
-const FIRST = 'No concepts yet. In Claude Code, open a project, type /concepts and a term, then /concepts map. The project is then listed here.'
+const FIRST = 'No projects yet. Open Claude Code in a project and run /concepts map. The project is then listed here, and New concept makes its first one.'
 const UNLISTED = "That project isn't listed here."
 const SIGNED_OUT = 'This browser is signed out.'
 const $ = id => document.getElementById(id)
@@ -169,6 +169,13 @@ let nodes = new Map(), edges = [], view = middle(), heat = 0, last = ''
 // The project shown, '' for the list, and the session that answers for it, '' when
 // it is offline. What is asked names both, and no other session takes it.
 let place = '', run = '', loads = 0
+// Whether the project shown was missing a moment ago, and still is.
+let missing = 0, isGone = false
+function forgive() {
+  clearTimeout(missing)
+  missing = 0
+  isGone = false
+}
 // A message that stays for a while.
 let notice = '', noticeUntil = 0
 
@@ -224,6 +231,7 @@ function move(to) {
   place = to
   run = last = ''
   noticeUntil = 0
+  forgive()
   nodes = new Map()
   edges = []
   view = middle()
@@ -257,13 +265,23 @@ async function load() {
   if (turn !== loads) return
   if (!raw) {
     if (status !== 404 || !to) return say(failed ?? LOST)
-    // A bookmark of a project that is gone.
+    // A bookmark of a project that is gone, or one that went while it was open. That
+    // one gets a moment: when another session takes over, its own has yet to join.
+    const name = $('project').textContent
+    if (name && !isGone) {
+      missing ||= setTimeout(() => {
+        isGone = true
+        load()
+      }, 1500)
+      return
+    }
     history.replaceState(null, '', location.pathname)
     move('')
-    say(UNLISTED, true)
+    say(name ? `${name} is no longer listed. Its session closed before it had a concept, or its folder is gone.` : UNLISTED, true)
     return load()
   }
   $('gate').hidden = true
+  forgive()
   if (to) drawProject(raw)
   else drawList(JSON.parse(raw).projects)
 }
@@ -310,6 +328,8 @@ function rowOf(one) {
     element('span', '', countsIn(one.counts) + (one.isHidden ? ' · hidden' : '')),
   )
   open.addEventListener('click', () => { location.hash = one.place })
+  row.append(open)
+  if (!one.canHide) return row
   const hide = element('button', 'hide', one.isHidden ? 'Show' : 'Hide')
   hide.type = 'button'
   hide.id = `hide-${one.place}`
@@ -320,13 +340,13 @@ function rowOf(one) {
     else if (!one.isHidden) say(`Hidden: ${one.name}. Its concepts are not deleted.`, true)
     if (!place) load()
   })
-  row.append(open, hide)
+  row.append(hide)
   return row
 }
 function countsIn(counts) {
   if (!counts) return "Its concepts can't be read just now"
   const { concepts, due, unclear } = counts
-  return [plural(concepts, 'concept'), due && `${due} due for review`, unclear && `${unclear} still unclear`].filter(Boolean).join(' · ')
+  return [concepts ? plural(concepts, 'concept') : 'No concepts yet', due && `${due} due for review`, unclear && `${unclear} still unclear`].filter(Boolean).join(' · ')
 }
 
 /** Notes which session answers for the project, and turns off what needs one. */

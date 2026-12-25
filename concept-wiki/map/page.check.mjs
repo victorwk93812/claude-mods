@@ -40,7 +40,7 @@ const FIRST = 'first-place-0001'
 const SECOND = 'second-place-002'
 const graph = (more = {}) => ({ run: 'run-1', place: FIRST, project: 'first', nodes: [node('mutex'), node('sem', { aliases: ['Semaphore'], parent: 'mutex' })], ...more })
 
-const listed = (more = {}) => ({ place: FIRST, name: 'first', where: '', isOnline: true, isHidden: false, seen: 5, counts: { concepts: 2, due: 0, unclear: 0 }, ...more })
+const listed = (more = {}) => ({ place: FIRST, name: 'first', where: '', isOnline: true, isHidden: false, canHide: true, seen: 5, counts: { concepts: 2, due: 0, unclear: 0 }, ...more })
 
 /** The page, opened at `hash` in a browser that holds `key`. */
 async function open({ hash = `#${FIRST}`, key = '' } = {}) {
@@ -375,7 +375,7 @@ test('an empty list says how to get the first concept', async () => {
   const p = await open({ hash: '', key: KEY })
   p.list = []
   await p.look()
-  assert.match(p.ids.none.textContent, /No concepts yet.*\/concepts/)
+  assert.match(p.ids.none.textContent, /No projects yet.*\/concepts map.*New concept/)
   assert.equal(p.ids.more.hidden, true)
 })
 
@@ -437,6 +437,46 @@ test('a project that goes offline while it is open can be read, and nothing aske
   await p.look()
   assert.deepEqual([p.ids.question.disabled, p.ids.question.value, p.ids.offline.hidden, p.ids.send.disabled], [false, 'half a quest', true, false])
   assert.deepEqual(p.ids.turns.all('button').map(one => one.textContent), ['Semaphore', 'Nope'])
+})
+
+test('an empty project can get its first concept, and one whose session ends leads back to the list', async () => {
+  const p = await open({ hash: '', key: KEY })
+  p.data = graph({ nodes: [] })
+  p.list = [listed({ canHide: false, counts: { concepts: 0, due: 0, unclear: 0 } })]
+  await p.look()
+  assert.deepEqual(p.rows()[0], ['first', '● Online', 'No concepts yet'])
+  assert.equal(p.ids.projects.kids[0].kids.length, 1)
+  await p.go(FIRST)
+  assert.match(p.ids.said.textContent, /^No concepts yet.*press New concept/)
+  assert.equal(p.ids.add.disabled, false)
+  p.answers['/new'] = [200, { id: 'mutex' }]
+  p.ids.add.on.click()
+  p.ids.makeTitle.value = 'mutex'
+  p.data = graph()
+  p.ids.make.on.submit({ preventDefault() {} })
+  await p.settle()
+  assert.deepEqual([p.location.hash, p.ids.title.textContent], [`#${FIRST}/mutex`, 'mutex'])
+
+  const q = await open({ key: KEY })
+  q.data = graph({ nodes: [] })
+  await q.look()
+  q.ids.add.on.click()
+  // Missing for a moment only, as when another session takes over: nothing is lost.
+  const { data } = q
+  q.ids.makeTitle.value = 'Half a ti'
+  q.data = {}
+  await q.look()
+  q.data = data
+  await q.poll()
+  assert.deepEqual([q.location.hash, q.ids.new.isOpen, q.ids.makeTitle.value], [`#${FIRST}`, true, 'Half a ti'])
+  q.data = {}
+  q.list = []
+  await q.look()
+  await q.look()
+  assert.equal(q.location.hash, `#${FIRST}`)
+  assert.equal(await q.poll(), 1500)
+  assert.deepEqual([q.location.hash, q.ids.list.hidden, q.ids.top.hidden, q.ids.new.isOpen], ['', false, true, false])
+  assert.match(q.ids.said.textContent, /^first is no longer listed\. Its session closed/)
 })
 
 test('a project is hidden from the list and brought back', async () => {

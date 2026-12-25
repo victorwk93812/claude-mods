@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { chatOf, countsOf, graphOf, hasConcepts, text } from './concepts.mjs'
 import { isSame, readKey } from './key.mjs'
 import { TOO_MANY } from './members.mjs'
-import { tellApart } from './projects.mjs'
+import { tellApart, unlisted } from './projects.mjs'
 import { slug } from './text.mjs'
 
 const MAX_BODY = 16 * 1024
@@ -47,14 +47,17 @@ const SAFE = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x
 /** `isKnown` tells the names this map is reached by from all others. */
 export function webHandler({ projects, members, isKnown }) {
   async function list() {
-    const all = await projects.all()
-    const areThere = await Promise.all(all.map(one => hasConcepts(one.folder)))
+    const kept = await projects.all()
+    // With no concepts yet a project is here while its session is, so that it can get the first.
+    const others = [...new Set(members.folders())].filter(folder => !kept.some(one => one.folder === folder))
+    const all = [...kept.map(one => ({ ...one, canHide: true })), ...others.map(folder => ({ ...unlisted(folder), canHide: false }))]
+    const areThere = await Promise.all(all.map(async one => !!members.at(one.place) || hasConcepts(one.folder)))
     const shown = all.filter((_, i) => areThere[i])
     const where = tellApart(shown.map(one => one.folder))
     const counts = await Promise.all(shown.map(one => countsOf(one.folder)))
     return shown
-      .map(({ place, name, seen, isHidden }, i) => ({
-        place, name, where: where[i], isOnline: !!members.at(place), isHidden, seen, counts: counts[i],
+      .map(({ place, name, seen, isHidden, canHide }, i) => ({
+        place, name, where: where[i], isOnline: !!members.at(place), isHidden, canHide, seen, counts: counts[i],
       }))
       .sort((a, b) =>
         b.isOnline - a.isOnline || (a.isOnline ? 0 : b.seen - a.seen) || a.name.localeCompare(b.name) || a.where.localeCompare(b.where))
@@ -88,9 +91,10 @@ export function webHandler({ projects, members, isKnown }) {
       return reply(404, 'not found')
     }
     const place = url.searchParams.get('place') ?? ''
-    const project = await projects.find(place)
-    if (!project) return reply(404, "That project isn't listed here. Reload the page.")
+    const found = await projects.find(place)
     const member = members.at(place)
+    const project = found ?? (member && unlisted(member.folder))
+    if (!project) return reply(404, "That project isn't listed here. Reload the page.")
     const run = member?.run ?? ''
 
     if (route === 'GET /data') {
@@ -125,8 +129,8 @@ export function webHandler({ projects, members, isKnown }) {
 
     if (route === 'POST /hide') {
       if (typeof fields.isHidden !== 'boolean') return reply(400, 'Say whether to hide it.')
-      await projects.hide(place, fields.isHidden)
-      return reply(204)
+      const isDone = await projects.hide(place, fields.isHidden)
+      return isDone ? reply(204) : reply(409, 'It can be hidden once it has a concept.')
     }
 
     // It may have gone while the body came in.
