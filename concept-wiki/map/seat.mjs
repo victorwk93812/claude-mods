@@ -12,7 +12,7 @@ import { makeHub } from './hub.mjs'
 import { ensureKey } from './key.mjs'
 import { oneProject, projectsFile } from './projects.mjs'
 import { folder as stateFolder } from './state.mjs'
-import { PROTOCOL, version } from './version.mjs'
+import { ABLE, PROTOCOL, version } from './version.mjs'
 
 const RETRY_MS = 2000
 const YIELD_MS = 5000
@@ -60,7 +60,7 @@ export function takeSeat({ wanted, folder, run, onAddress, onWaiting, onOrder, o
     return queue
   }
 
-  const join = () => ({ join: { protocol: PROTOCOL, version, folder, run, since, front } })
+  const join = () => ({ join: { protocol: PROTOCOL, version, folder, run, since, front, can: ABLE } })
   function wait(note) {
     if (note !== waiting) onWaiting(note)
     waiting = note

@@ -21,6 +21,8 @@ export function gather({ onSeen, onFront }) {
   const members = new Set()
   // How the last question asked in a concept is going: by place, then by id.
   const asks = new Map()
+  // Who wants to hear how that goes.
+  const watchers = new Set()
   // Concepts asked for and not yet made: what to do with each one's outcome.
   const jobs = new Map()
 
@@ -38,6 +40,7 @@ export function gather({ onSeen, onFront }) {
     if (state === 'asked') giveUp(HEARD_MS, 'The session did not take the question.')
     if (state === 'answering') giveUp(ANSWER_MS, 'Nothing was heard for 10 minutes.')
     held.set(id, ask)
+    for (const one of [...watchers]) if (one.place === member.place && one.id === id) one.hear()
   }
 
   function hear(member, said) {
@@ -67,9 +70,9 @@ export function gather({ onSeen, onFront }) {
 
   return {
     /** Lets a session in: `said` is what it says of itself. False when that makes no sense. */
-    add(channel, { folder, run, since, front }) {
+    add(channel, { folder, run, since, front, can }) {
       if (!isFolder(folder) || !/^[\w-]{16}$/.test(text(run))) return false
-      const member = { channel, folder, place: placeOf(folder), run, since: number(since), front: number(front) }
+      const member = { channel, folder, place: placeOf(folder), run, since: number(since), front: number(front), can: Array.isArray(can) ? can.map(text) : [] }
       // One that comes back before its old connection is seen to be closed.
       for (const one of members) if (one.run === run) leave(one)
       members.add(member)
@@ -97,12 +100,20 @@ export function gather({ onSeen, onFront }) {
       [...members].filter(one => one.place === place).sort((a, b) => b.front - a.front || b.since - a.since)[0],
 
     askAt: (place, id) => asks.get(place)?.get(id),
+    /** Calls `hear` whenever that changes. Gives what ends it. */
+    watch(place, id, hear) {
+      const one = { place, id, hear }
+      watchers.add(one)
+      return () => watchers.delete(one)
+    },
     isAsking: (place, id) => isUnderWay(asks.get(place)?.get(id)),
     isFull: place =>
       [...jobs.values()].filter(job => job.member.place === place).length +
         [...asksAt(place).values()].filter(isUnderWay).length >= MAX_BUSY,
 
     open: (member, id) => member.channel.send({ open: id }),
+    stop: (member, id) => member.channel.send({ stop: id }),
+    mark: (member, id, isUnclear) => member.channel.send({ unclear: { id, isUnclear } }),
     ask(member, id, question) {
       setAsk(member, id, 'asked')
       member.channel.send({ ask: { id, question } })

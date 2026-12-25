@@ -15,6 +15,9 @@ const OFFLINE = 'This project is offline. Open Claude Code in it to ask.'
 const beside = name => readFile(new URL(name, import.meta.url), 'utf8')
 const shared = (await beside('./text.mjs')).replace(/^export /gm, '')
 const page = (await beside('./index.html')).replace('/* __SHARED__ */', () => shared)
+const UNABLE = 'The session in this project has an older version of this mod, which cannot do that. Restart it.'
+// So often a line says that it is still there, and looks whether its key is still the one.
+const SIGN_MS = 5000
 
 /** The request's body as text; undefined when it is over the limit. */
 function body(request) {
@@ -42,6 +45,17 @@ function fieldsOf(raw) {
   }
 }
 
+/** Waits until a slow reader has taken in what was written, or has gone. */
+const roomIn = response =>
+  new Promise(resolve => {
+    const go = () => {
+      for (const name of ['drain', 'close']) response.off(name, go)
+      resolve()
+    }
+    if (response.destroyed) return resolve()
+    for (const name of ['drain', 'close']) response.on(name, go)
+  })
+
 const SAFE = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff' }
 
 /** `isKnown` tells requests to a name that this map is reached by from all others. */
@@ -61,6 +75,47 @@ export function webHandler({ projects, members, isKnown }) {
       }))
       .sort((a, b) =>
         b.isOnline - a.isOnline || (a.isOnline ? 0 : b.seen - a.seen) || a.name.localeCompare(b.name) || a.where.localeCompare(b.where))
+  }
+
+  /**
+   * Sends an answer as it is written, until it is over: each time what was added, or
+   * all of it where it doesn't go on from before. `at` says where in the text it goes.
+   */
+  async function stream(request, response, place, id) {
+    let wake = () => undefined
+    const unwatch = members.watch(place, id, () => wake())
+    response.on('close', () => wake())
+    // Tailscale and other proxies pass this kind of reply on as it comes.
+    response.writeHead(200, { 'content-type': 'text/event-stream', ...SAFE, 'cache-control': 'no-store, no-transform', 'x-accel-buffering': 'no' })
+    response.write(': here\n\n')
+    const told = { state: '', text: '' }
+    try {
+      while (!response.destroyed && isSame(request.headers['x-concepts-token'], await readKey())) {
+        const { state = '', partial = '' } = members.askAt(place, id) ?? {}
+        const isGoingOn = members.isAsking(place, id)
+        if (state !== told.state || partial !== told.text) {
+          const at = isGoingOn && partial.startsWith(told.text) ? told.text.length : 0
+          const isRoom = response.write(`data: ${JSON.stringify({ state, at, add: partial.slice(at) })}\n\n`)
+          Object.assign(told, { state, text: partial })
+          // A slow line gets the newest once it has taken this in.
+          if (!isRoom) await roomIn(response)
+        }
+        if (!isGoingOn) break
+        const now = members.askAt(place, id)
+        if (now?.state !== told.state || now.partial !== told.text) continue
+        const isChanged = await new Promise(resolve => {
+          const timer = setTimeout(() => resolve(false), SIGN_MS)
+          wake = () => {
+            clearTimeout(timer)
+            resolve(true)
+          }
+        })
+        if (!isChanged) response.write(': here\n\n')
+      }
+    } finally {
+      unwatch()
+      response.end()
+    }
   }
 
   async function answer(request, response) {
@@ -87,7 +142,7 @@ export function webHandler({ projects, members, isKnown }) {
     if (!isSame(request.headers['x-concepts-token'], await readKey())) return reply(401, 'not signed in')
     if (route === 'GET /projects') return json({ projects: await list() })
 
-    if (!['GET /data', 'GET /chat', 'POST /open', 'POST /ask', 'POST /new', 'POST /hide'].includes(route)) {
+    if (!['GET /data', 'GET /chat', 'GET /stream', 'POST /open', 'POST /ask', 'POST /new', 'POST /hide', 'POST /stop', 'POST /unclear'].includes(route)) {
       return reply(404, 'not found')
     }
     const place = url.searchParams.get('place') ?? ''
@@ -95,10 +150,10 @@ export function webHandler({ projects, members, isKnown }) {
     const member = members.at(place)
     const project = found ?? (member && unlisted(member.folder))
     if (!project) return reply(404, "That project isn't listed here. Reload the page.")
-    const run = member?.run ?? ''
+    const { run = '', can = [] } = member ?? {}
 
     if (route === 'GET /data') {
-      return json({ run, place, project: project.name, nodes: [...(await graphOf(project.folder)).values()] })
+      return json({ run, can, place, project: project.name, nodes: [...(await graphOf(project.folder)).values()] })
     }
     const nodes = await graphOf(project.folder)
     const missing = () => reply(404, 'no such concept')
@@ -110,8 +165,10 @@ export function webHandler({ projects, members, isKnown }) {
       const { state = '', reason = '', partial = '' } = members.askAt(place, id) ?? {}
       const { turns, version } = await chatOf(project.folder, id)
       const isNew = url.searchParams.get('have') !== version
-      return json({ run, version, turns: isNew ? turns : null, state, reason, partial })
+      return json({ run, can, version, turns: isNew ? turns : null, state, reason, partial })
     }
+
+    if (route === 'GET /stream') return nodes.has(id) ? stream(request, response, place, id) : missing()
 
     if (route !== 'POST /hide') {
       if (!member) return reply(409, OFFLINE)
@@ -121,6 +178,15 @@ export function webHandler({ projects, members, isKnown }) {
       if (!nodes.has(id)) return missing()
       members.open(member, id)
       return reply(204)
+    }
+    if (route === 'POST /stop') {
+      if (!nodes.has(id)) return missing()
+      if (!members.isAsking(place, id)) return reply(204)
+      // The one that is answering, which may no longer be the one that is asked.
+      const { member: writer } = members.askAt(place, id)
+      if (!writer.can.includes('stop')) return reply(501, UNABLE)
+      members.stop(writer, id)
+      return reply(202)
     }
 
     const raw = await body(request)
@@ -135,6 +201,13 @@ export function webHandler({ projects, members, isKnown }) {
 
     // It may have gone while the body came in.
     if (members.at(place) !== member) return reply(409, 'The session closed just now. Try again.')
+    if (route === 'POST /unclear') {
+      if (!nodes.has(id)) return missing()
+      if (typeof fields.isUnclear !== 'boolean') return reply(400, 'Say whether it is unclear.')
+      if (!can.includes('unclear')) return reply(501, UNABLE)
+      members.mark(member, id, fields.isUnclear)
+      return reply(202)
+    }
     const question = text(fields.question).trim()
 
     if (route === 'POST /ask') {

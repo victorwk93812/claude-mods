@@ -640,6 +640,51 @@ test('a term from a chat becomes its child, with the passage it stands in', asyn
   expect(nodes().deadlock).toMatchObject({ parent: 'mutex', quote: 'It can Deadlock when two wait.' })
 })
 
+test('an answer from the map is stopped by the map', async ($, on) => {
+  const { w, settle, print } = world(on)
+  let go = () => {}
+  w.hold = new Promise(resolve => { go = resolve })
+  await $.session.start(start)
+  void $.command.run(run('map'))
+  await settle()
+  await print(up())
+  await print({ ask: { id: 'mutex', question: 'why lock?' } })
+  expect(w.told).toEqual([{ id: 'mutex', state: 'answering' }])
+  // Of another concept, or of none, it stops nothing.
+  for (const stop of ['other', 'constructor', '', 7, {}]) await print({ stop })
+  expect(w.told).toHaveLength(1)
+  await print({ stop: 'mutex' })
+  // The engine then gives no answer, and why is not the model's doing.
+  w.answer = ''
+  go()
+  await settle()
+  expect(w.told.at(-1)).toEqual({ id: 'mutex', state: 'failed', reason: 'stopped' })
+  // The next one is answered as ever.
+  w.answer = 'A lock.'
+  w.hold = undefined
+  await print({ ask: { id: 'mutex', question: 'and now?' } })
+  expect(w.told.at(-1)).toMatchObject({ id: 'mutex', state: 'saved' })
+})
+
+test('the map marks a concept as still unclear, and asked twice it stays so', async ($, on) => {
+  const { w, settle, print, nodes, note } = world(on)
+  await $.session.start(start)
+  void $.command.run(run('map'))
+  await settle()
+  await print(up())
+  for (const isUnclear of [true, true]) {
+    await print({ unclear: { id: 'mutex', isUnclear } })
+    expect(nodes().mutex.isUnclear).toBe(true)
+  }
+  expect(note('mutex')).toContain('Mutex')
+  await print({ unclear: { id: 'mutex', isUnclear: false } })
+  expect(nodes().mutex.isUnclear).toBe(false)
+  const before = [...w.files]
+  for (const unclear of [7, {}, { id: 'mutex' }, { id: 'mutex', isUnclear: 'yes' }, { id: 'nothing', isUnclear: true }, { id: 'constructor', isUnclear: true }]) await print({ unclear })
+  expect([...w.files]).toEqual(before)
+  expect(w.toasts).toEqual([])
+})
+
 test('at most three answers from the map are written at once', async ($, on) => {
   const { w, settle, print, nodes } = world(on)
   let go = () => {}

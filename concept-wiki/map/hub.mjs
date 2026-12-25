@@ -2,12 +2,14 @@
 // so is the session it runs in itself, if any.
 //
 // Over the control socket a member's first line is
-//   { join: { protocol, version, folder, run, since, front } }
+//   { join: { protocol, version, folder, run, since, front, can } }
 // where `run` names the session, `since` is when it started and `front` when it last
-// ran /concepts map. It is answered { joined: { protocol, version, isService } }, or
+// ran /concepts map. `can` lists what it does besides answering, and a version that
+// does nothing else leaves it out. It is answered { joined: { protocol, version, isService } }, or
 // { refused: { protocol, version, isService } }. From then on the hub says
 //   { address: { ..., key } }                what address.mjs says of it
 //   { open: id }  { ask: { id, question } }  { make: { job, title, quote, question, parent } }
+//   { stop: id }  { unclear: { id, isUnclear } }   only to one that can
 //   { heard: true }                          at once, to { front }
 //   { yield: true }                          the service takes over: leave it time to
 // and the member

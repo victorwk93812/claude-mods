@@ -379,7 +379,8 @@ const isSettled = () => mapNow.state === 'up' || mapNow.state === 'waiting' || m
 
 const MAX_QUESTION = 16 * 1024
 const MAX_BUSY = 3
-const TEXT_MS = 400
+// The reply comes in pieces about 90 ms apart, and each is passed on.
+const TEXT_MS = 80
 const BAD_PORT = 'The Map port setting has to be a whole number from 1024 to 65535.'
 
 /** The port a setting names, or 0. */
@@ -533,6 +534,14 @@ async function hear(io: Host, line: string, tell: Tell): Promise<void> {
     later(io, () => answerMap(io, str(id), str(question).trim(), tell))
   }
   if (said.make) later(io, () => makeForMap(io, fieldsOf(said.make), tell))
+  if (str(said.stop)) stop(str(said.stop))
+  if (said.unclear) await markForMap(io, fieldsOf(said.unclear))
+}
+
+/** Marks a concept as still unclear or not, as the map says: asked twice, it stays so. */
+async function markForMap(io: Host, { id, isUnclear }: Record<string, unknown>): Promise<void> {
+  const node = nodeOf(await loadGraph(io), str(id))
+  if (node && typeof isUnclear === 'boolean' && node.isUnclear !== isUnclear) await toggleUnclear(io, node.id)
 }
 
 /** Answers a question from the map, reporting how it goes and the reply so far. */

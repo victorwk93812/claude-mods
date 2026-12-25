@@ -102,6 +102,27 @@ export function call(at, path, { method = 'GET', headers = {}, body } = {}) {
   })
 }
 
+/** A reply that stays open: `heard` is what each `data:` line says, as it comes. */
+export function listenAt(at, path, headers) {
+  const line = { heard: [], signs: 0, status: 0, isOver: false, headers: {} }
+  const asking = request({ host: '127.0.0.1', port: at, path, headers, agent: false }, reply => {
+    let rest = ''
+    Object.assign(line, { status: reply.statusCode, headers: reply.headers })
+    reply.on('data', piece => {
+      const parts = (rest + piece).split('\n\n')
+      rest = parts.pop()
+      for (const part of parts) part.startsWith('data: ') ? line.heard.push(JSON.parse(part.slice(6))) : line.signs++
+    })
+    reply.on('close', () => { line.isOver = true })
+  })
+  asking.on('error', () => { line.isOver = true })
+  asking.end()
+  line.close = () => asking.destroy()
+  /** The text as the page puts it together. */
+  line.text = () => line.heard.reduce((text, { at, add }) => text.slice(0, at) + add, '')
+  return line
+}
+
 /** Looks until there is something to see. */
 export async function until(look, what = 'what was waited for', ms = 12_000) {
   for (const from = Date.now(); Date.now() - from < ms; await sleep(50)) {
@@ -130,6 +151,7 @@ export function browser({ at, key, place, run }) {
       return call(at, full, { headers: { ...signed, 'x-concepts-run': b.run ?? '', ...headers }, ...more })
     },
     post: (path, value, headers, to) => b.call(path, { method: 'POST', body: JSON.stringify(value), headers, to }),
+    listen: (id = 'mutex', headers) => listenAt(at, `/stream?id=${id}&place=${encodeURIComponent(place)}`, { ...signed, ...headers }),
     data: async () => JSON.parse((await b.call('/data')).text),
     list: async () => JSON.parse((await call(at, '/projects', { headers: signed })).text).projects,
     chat: async (id = 'mutex') => {
