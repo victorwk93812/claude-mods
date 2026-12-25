@@ -244,9 +244,9 @@ export async function strangerAt(port = 0) {
   s.close = () => new Promise(resolve => s.server.close(resolve))
   return s
 }
-/** The files in the state folder, but for the list of projects, which may or may not be there yet. */
+/** The files in the state folder, but for the list of projects and SSH's port, which may or may not be there yet. */
 export const filesOf = async state =>
-  (await readdir(join(state, 'concept-wiki'), { recursive: true })).filter(name => !/^projects-|^\.[0-9a-f]{16}$/.test(name)).sort()
+  (await readdir(join(state, 'concept-wiki'), { recursive: true })).filter(name => !/^(projects|far)-|^\.[0-9a-f]{16}$/.test(name)).sort()
 export const listIn = (state, machine = hostname()) => join(state, 'concept-wiki', `projects-${safeName(machine)}.json`)
 export const readList = async state => JSON.parse(await readFile(listIn(state), 'utf8')).projects
 

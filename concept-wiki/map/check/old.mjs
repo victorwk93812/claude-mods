@@ -51,8 +51,8 @@ export async function oldSession(state) {
   return s
 }
 
-/** A hub that answers every first line with `reply`, or with nothing. */
-export async function oddHub(state, reply) {
+/** A hub that answers every first line with these replies, or with nothing. */
+export async function oddHub(state, ...replies) {
   const folder = join(state, 'concept-wiki')
   await mkdir(folder, { recursive: true, mode: 0o700 })
   const control = controlSocket(placesIn(folder, hostname()))
@@ -60,7 +60,7 @@ export async function oddHub(state, reply) {
   await control.take(async socket => {
     const channel = channelOver(socket)
     s.heard.push(await channel.first(60_000))
-    if (reply) channel.send(reply)
+    for (const reply of replies) channel.send(reply)
   })
   return s
 }

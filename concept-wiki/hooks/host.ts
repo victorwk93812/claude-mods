@@ -18,6 +18,8 @@ export type Host = {
   mapPort: number
   /** Whether this session puts its project online by itself, as the setting has it. */
   isMapAuto: boolean
+  /** Whether this session's terminal is on another computer. */
+  isOverSsh: () => Promise<boolean>
   /** Whether a link in Markdown shows as a link here, and not as its address. */
   hasLinks: () => Promise<boolean>
   ui: Pick<EngineInterface['ui'], 'toast' | 'status' | 'open' | 'scroll' | 'copy'>

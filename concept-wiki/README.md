@@ -46,29 +46,90 @@ Click a project to open its map. **‹ Projects** or the browser's Back returns 
 
 Answers use your Claude usage, and at most three are written at once in a project.
 
-### From another computer or a phone
+### Each machine has its own page
 
-The map is served only on the machine that runs Claude Code: at `127.0.0.1:4747`, and at a socket for SSH, which is a file that only you can reach. Set up one of these, once.
+A page lists the projects of the machine it runs on, and no others. Nothing is sent between machines. With three of them it can look like this:
 
-**With [Tailscale](https://tailscale.com/kb/1242/tailscale-serve)**, on the machine that runs Claude Code:
+| Claude Code runs on | You are at | You open |
+| --- | --- | --- |
+| your own computer | that computer | `http://127.0.0.1:4747/` |
+| `machine`, a home server in your tailnet | any device in the tailnet | `https://machine.example.ts.net:8747/` |
+| `server`, outside the tailnet | your own computer, over SSH | `http://127.0.0.1:4748/` |
+| | a phone, through your own computer | `https://computer.example.ts.net:8748/` |
+| `cluster`, another one outside | your own computer, over SSH | `http://127.0.0.1:4749/` |
+| | a phone, through your own computer | `https://computer.example.ts.net:8749/` |
+
+```
+your own computer
+  127.0.0.1:4747 ─────────────────────────────────► projects on your computer
+  127.0.0.1:4748 ── SSH ──► socket on server ─────► projects on server
+  127.0.0.1:4749 ── SSH ──► socket on cluster ────► projects on cluster
+
+a phone in your tailnet
+  machine:8747 ──► port 4747 there ───────────────► projects on machine
+  computer:8748 ─► port 4748 there ── SSH ────────► projects on server
+  computer:8749 ─► port 4749 there ── SSH ────────► projects on cluster
+```
+
+- **Numbers.** 4747 is a machine's own map. Give each server you reach over SSH the next free number on your computer, and in the tailnet the same last digits with 87 in front.
+- **Signing in.** Every address is signed in once by itself, in each browser, with the link from the machine that its projects are on.
+- **What works now.** The Concepts pane, after `/concepts map`, shows the ways to the page of that machine, which of them work, and the commands for the others.
+
+### With Tailscale
+
+For a machine that is [in your tailnet](https://tailscale.com/kb/1242/tailscale-serve) and that you don't share. Run this on it once:
 
 ```
 sudo tailscale serve --bg --https=8747 http://127.0.0.1:4747
 ```
 
-The address is then like `https://machine.example.ts.net:8747/`, on any device in your tailnet. The mod finds this route by itself and never changes your Tailscale settings. It ignores a route opened to the internet with Funnel. To undo it, run `sudo tailscale serve --https=8747 off`.
+The mod finds this route by itself and never changes your Tailscale settings. It ignores a route opened to the internet with Funnel. To undo it, run `sudo tailscale serve --https=8747 off`.
 
-**With SSH**, in `~/.ssh/config` on your own computer, under the host you connect to:
+### Over SSH
+
+`LocalForward` has SSH open a port on your own computer, and pass on whatever connects there to a place on the server. A browser at `127.0.0.1:4748` then talks to the map on the server. Put it in `~/.ssh/config` on your own computer, under the host you connect to, and connect again:
 
 ```
-LocalForward 4747 /home/you/.local/state/concept-wiki/map-machine.sock
+Host server
+  LocalForward 4748 /home/you/.local/state/concept-wiki/map-server.sock
+
+Host cluster
+  HostName node1
+  ProxyJump login.example.org
+  LocalForward 4749 /home/you/.local/state/concept-wiki/map-node1.sock
 ```
 
-The Concepts pane shows the exact path, in the `ssh` command under the address. It stays the same from one session to the next. Write it in full, as `~` doesn't work for the far side of `LocalForward`.
+- **The path** is in the Concepts pane until the forward works, ready to copy. It stays the same from one session to the next.
+- **A socket and not a port**, as other users of the server can take a port, but can't get into your folder.
+- **The connection has to end where Claude Code runs.** On a cluster that is one node, often behind a login node: `ProxyJump` goes through that. A home folder that the nodes share shows the socket's file on all of them, but it answers only on the one in its name.
+- **It works while you are connected.** To keep it open without a terminal, run `ssh -N server`.
+- **To check it**, run `curl -I http://127.0.0.1:4748/` on your own computer. Any line that starts with `HTTP/1.1` means that it leads to the map. `401 Unauthorized` is fine: only the key is missing.
 
-While you are connected, the address is `http://127.0.0.1:4747/`. If your own computer runs a map too, or uses that port for something else, start the line with `LocalForward 4748` and change the number in the sign-in link to match.
+For one time, `ssh -L 4748:/home/you/.local/state/concept-wiki/map-server.sock server` does the same without the config.
 
-If your line ends in `127.0.0.1:4747`, from before version 0.3.0, change it to the socket.
+If it doesn't work:
+
+| You see | Why |
+| --- | --- |
+| `Address already in use` when you connect | Another connection has the port. If that goes to the same server, all is well for as long as it is open. Else give this server another number. A `LocalForward` under a pattern such as `Host node*` has every node ask for the same one: put it under one name. |
+| `Could not connect to server` from `curl` | Nothing forwards the port: you aren't connected, or connected before you added the line. |
+| `Connection reset by peer` from `curl`, and `open failed` in the terminal with SSH | SSH got to the server, and not to the socket. Either no session with a map is open there, or the path is wrong. A `~` doesn't work in it. Or the connection ends on another node, or the server's administrator turned this off with `AllowStreamLocalForwarding` or `DisableForwarding`. |
+
+A line from before version 0.3.0 ends in `127.0.0.1:4747`. Change that to the socket.
+
+### On a phone
+
+**For a machine in your tailnet**, install the Tailscale app on the phone and sign in to the same tailnet. In the Concepts pane press **Show QR code**, and scan it with the phone's camera. It holds the key, so hide it afterwards. Then use **Add to Home screen** in the phone's browser.
+
+**For a server outside the tailnet**, go through your own computer, with that in the tailnet and connected to the server as above. Run this on your own computer once:
+
+```
+sudo tailscale serve --bg --https=8748 http://127.0.0.1:4748
+```
+
+It prints an address like `https://computer.example.ts.net:8748/`. Open that on the phone. The Concepts pane on the server then shows the name: check that it is your own computer, and press **Show QR code** to sign the phone in. For a second server do the same with 8749 and 4749. It works only while your computer is on and connected to the server. To undo it, run `sudo tailscale serve --https=8748 off`.
+
+**Without Tailscale**, an SSH app that can forward a port to a socket should do, such as OpenSSH in Termux on Android with the same lines in its config. The address is then `http://127.0.0.1:4748/` on the phone. This one has not been tried.
 
 ### Which session answers
 
@@ -97,6 +158,8 @@ On a machine you share with others you don't need the service: reach the page ov
 Anyone who has the key and can reach the address can read the concepts of all your projects, and ask questions on your Claude usage where one is online. Without the key, the page shows nothing of yours. If a sign-in link may have got out, run `/concepts map reset`: it makes a new key, and every browser has to sign in again.
 
 On a machine you share, reach the map over SSH with the socket. Another user can't put a page of their own in its place. They can do that at the port while neither a session of yours nor the service is running, and a signed-in browser would then give them the key, so don't use the port there, with Tailscale or without. The machine's administrators can read everything either way.
+
+The page answers only to names it knows: `127.0.0.1` and `localhost`, those of its Tailscale routes and, by the socket, any machine's name in a tailnet, as your own computer may pass it on there. Such a name gets no sign-in link in the pane until the key has come in with it, or you have said that it is yours.
 
 ## Settings
 
@@ -132,4 +195,4 @@ echo '{"mapPort":"4750","mapWithSession":"true"}' | claude plugin configure conc
 
 `.concepts/` holds your questions and the answers, and is ignored by git at first. Delete `.concepts/.gitignore` to commit it, after checking it for anything private.
 
-The browser map's key, its sockets and the list of your projects (`projects-<machine>.json`) are in `~/.local/state/concept-wiki/`, or under `$XDG_STATE_HOME` when that is set.
+The browser map's key, its sockets, the list of your projects (`projects-<machine>.json`) and the port that SSH last used (`far-<machine>.json`) are in `~/.local/state/concept-wiki/`, or under `$XDG_STATE_HOME` when that is set.

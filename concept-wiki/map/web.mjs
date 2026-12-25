@@ -44,7 +44,7 @@ function fieldsOf(raw) {
 
 const SAFE = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff' }
 
-/** `isKnown` tells the names this map is reached by from all others. */
+/** `isKnown` tells requests to a name that this map is reached by from all others. */
 export function webHandler({ projects, members, isKnown }) {
   async function list() {
     const kept = await projects.all()
@@ -68,7 +68,7 @@ export function webHandler({ projects, members, isKnown }) {
       response.writeHead(status, { 'content-type': type, ...SAFE, ...more }).end(body)
     const json = value => reply(200, JSON.stringify(value), 'application/json')
 
-    if ('tailscale-funnel-request' in request.headers || !(await isKnown(request.headers.host))) {
+    if ('tailscale-funnel-request' in request.headers || !(await isKnown(request))) {
       return reply(403, 'forbidden')
     }
     const url = new URL(request.url, 'http://127.0.0.1')

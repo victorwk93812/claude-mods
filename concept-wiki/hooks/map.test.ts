@@ -1,6 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
+import { linesOf, qrOf } from './qr'
+
 const PANE = {
   plugin: 'concept-wiki',
   component: 'Pane',
@@ -22,14 +24,14 @@ const run = (args: string) =>
 
 // Stands for the engine and for the map's server: `print` is a line from it,
 // `told` the lines the mod wrote to it.
-function world(on: On, graph: Record<string, object> | null = { mutex: { id: 'mutex', title: 'Mutex', aliases: ['Lock'] } }) {
+function world(on: On, graph: Record<string, object> | null = { mutex: { id: 'mutex', title: 'Mutex', aliases: ['Lock'] } }, env = {}) {
   const files = new Map<string, string>()
   if (graph) files.set(`${DIR}/graph.json`, JSON.stringify({ version: 1, nodes: graph }))
-  const w = { files, argv: [] as string[], ran: [] as string[][], told: [] as Record<string, unknown>[], toasts: [] as string[], scrolls: 0, isBroken: false, answer: 'A lock.', hold: undefined as Promise<void> | undefined }
+  const w = { files, argv: [] as string[], ran: [] as string[][], told: [] as Record<string, unknown>[], toasts: [] as string[], copied: [] as string[], isCopyable: true, scrolls: 0, isBroken: false, answer: 'A lock.', hold: undefined as Promise<void> | undefined }
   const queue: unknown[] = []
   let wake = () => {}
   const clock = mock.clock(on)
-  mock.env(on, { FORCE_HYPERLINK: '1' })
+  mock.env(on, { FORCE_HYPERLINK: '1', ...env })
   on('session.surface', () => ({ value: 'terminal' }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.root', () => ({ value: '/p' }))
@@ -42,6 +44,10 @@ function world(on: On, graph: Record<string, object> | null = { mutex: { id: 'mu
   })
   on('ui.status', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.copy', (_, e) => {
+    w.copied.push(e.text)
+    return { value: w.isCopyable ? { isCopied: true } : { isCopied: false, reason: 'nowhere' } } as never
+  })
   on('ui.scroll', () => {
     w.scrolls++
     return {}
@@ -94,42 +100,210 @@ function world(on: On, graph: Record<string, object> | null = { mutex: { id: 'mu
 
 const KEY = 'k'.repeat(43)
 const LOCAL = 'http://127.0.0.1:4747/'
+const FAR = 'http://127.0.0.1:4748/'
 const SHARED = 'https://machine.example.ts.net:8747/'
-const up = (more = {}) => ({ address: { local: LOCAL, tailnet: '', remote: LOCAL, ssh: 'ssh -L x', sshNote: '', key: KEY, note: '', ...more } })
+const RELAY = 'https://computer.example.ts.net:8748/'
+const SOCKET = '/home/you/.local/state/concept-wiki/map-server.sock'
+const SERVE = 'sudo tailscale serve --bg --https=8747 http://127.0.0.1:4747'
+const RELAY_SERVE = 'sudo tailscale serve --bg --https=8748 http://127.0.0.1:4748'
+const signedIn = (address: string) => `${address}#key=${KEY}`
+// A server that nobody has come to yet, and that is in no tailnet.
+const up = (more = {}) => ({ address: {
+  machine: 'server', local: LOCAL, tailscale: 'off', tailnet: '', serve: '',
+  far: 'never', seen: 0, remote: FAR, ssh: `ssh -L 4748:${SOCKET} server`, config: `Host server\n  LocalForward 4748 ${SOCKET}`, sshNote: '',
+  relay: '', relayUse: 'never', isRelayMine: false, relayServe: RELAY_SERVE, key: KEY, note: '', ...more,
+} })
+const TAILNET = { tailscale: 'on', tailnet: SHARED }
 const saved = (told: Record<string, unknown>[]) => told.filter(one => one.state === 'saved').map(one => one.id)
 
-test('the reply gives the plain address, and the pane alone the key', async ($, on) => {
-  const { w, settle, print } = world(on)
+/** Runs /concepts map, with the server saying this of the address. */
+async function mapped($: any, on: On, more = {}, env = {}) {
+  const at = world(on, undefined, env)
   await $.session.start(start)
   const ran = $.command.run(run('map'))
-  await settle()
-  expect(w.argv.slice(2)).toEqual([DIR, '4747'])
-  await print(up({ tailnet: SHARED }))
+  await at.settle()
+  await at.print(up(more))
   const { text } = await ran
-  expect(text).toContain(SHARED)
-  expect(text).not.toContain(KEY)
-  expect(text).not.toContain('key=')
-
   const ui = await $.ui.mount(PANE)
-  expect(await ui.find({ type: 'Text', text: `${SHARED}#key=${KEY}` })).toBeDefined()
-  expect(await ui.find({ type: 'Button', key: 'copy-link' })).toBeDefined()
-  // The way over SSH is there too, with the link that works at its far end.
-  expect(await ui.find({ type: 'Text', text: 'ssh -L x' })).toBeDefined()
-  expect(await ui.find({ type: 'Button', key: 'copy-ssh' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: `${LOCAL}#key=${KEY}` })).toBeDefined()
-  // With no route, the address here and the way to it from elsewhere.
-  await print(up())
-  expect(await ui.find({ type: 'Text', text: `${LOCAL}#key=${KEY}` })).toBeDefined()
-  expect(await ui.find({ type: 'Button', key: 'copy-ssh' })).toBeDefined()
-  const there = { type: 'Text', text: `${LOCAL}#key=${KEY}` } as const
-  await print(up({ note: 'Port 4747 is taken.', local: 'http://127.0.0.1:5000/' }))
-  expect(await ui.find({ type: 'Text', text: 'Port 4747 is taken.' })).toBeDefined()
-  // SSH still leads to the lasting address, so that has a link of its own.
-  expect(await ui.find({ type: 'Text', text: `http://127.0.0.1:5000/#key=${KEY}` })).toBeDefined()
-  expect(await ui.find(there)).toBeDefined()
-  await print(up({ sshNote: 'SSH has no socket here.' }))
-  expect(await ui.find({ type: 'Text', text: 'SSH has no socket here.' })).toBeDefined()
-  await ui.unmount()
+  const all = async (type = 'Text') => (await ui.findAll({ type })).map((one: { text: string }) => one.text)
+  return {
+    ...at, text: text as string, ui, all,
+    has: async (key: string) => (await ui.find({ type: 'Button', key })) !== undefined,
+    ways: async () => (await all()).filter((text: string) => /^[✓○!] .*: /.test(text)),
+    copied: async (key: string) => {
+      await ui.press({ key })
+      return at.w.copied.at(-1)
+    },
+  }
+}
+const OVER_SSH = { SSH_CONNECTION: '192.0.2.7 50000 192.0.2.1 22' }
+
+test('on the own computer the address here comes first, and what is not needed says so', async ($, on) => {
+  const m = await mapped($, on, { tailscale: 'none', serve: SERVE })
+  expect(m.w.argv.slice(2)).toEqual([DIR, '4747'])
+  expect(m.text).toBe([
+    'This project is online on server. The page lists the projects on that machine only.',
+    `In a browser on this machine: ${LOCAL}`,
+    `For your other devices, run this once on server: ${SERVE}`,
+    'The link that signs a browser in is in the Concepts pane.',
+  ].join('\n'))
+  expect(await m.ways()).toEqual([
+    '✓ A browser on this machine: ready',
+    '○ Any device in your tailnet, a phone too: no route yet',
+    '○ Your own computer, over SSH: not seen yet',
+  ])
+  const said = await m.all()
+  for (const part of ['This project is online on server.', LOCAL, SERVE, `Host server\n  LocalForward 4748 ${SOCKET}`, `#key=${KEY}`]) expect(said).toContain(part)
+  expect(said.join('\n')).toContain('Only if you connect to this machine over SSH.')
+  expect(await m.has('copy-ssh')).toBe(false)
+  expect(await m.copied('link-local')).toBe(signedIn(LOCAL))
+  expect(await m.copied('copy-serve')).toBe(SERVE)
+  expect(await m.has('code')).toBe(false)
+  // The route is there once it is looked for again.
+  await m.ui.press({ key: 'recheck' })
+  await m.settle()
+  expect(m.w.told).toEqual([{ claim: true }])
+  await m.print(up(TAILNET))
+  expect((await m.ways())[1]).toBe('✓ Any device in your tailnet, a phone too: ready')
+  expect(await m.copied('link-tailnet')).toBe(signedIn(SHARED))
+  await m.ui.unmount()
+})
+
+test('on a server nobody has come to, the pane has all it takes, and the reply the one next step', async ($, on) => {
+  const m = await mapped($, on, {}, OVER_SSH)
+  expect(m.text).toBe([
+    'This project is online on server. The page lists the projects on that machine only.',
+    `From your own computer, first run this there: ssh -L 4748:${SOCKET} server`,
+    `Then open ${FAR} on it.`,
+    'The link that signs a browser in is in the Concepts pane.',
+  ].join('\n'))
+  expect(await m.ways()).toEqual([
+    '✓ A browser on this machine: ready',
+    '○ Your own computer, over SSH: not seen yet',
+    '○ Any device in your tailnet, a phone too: no tailnet here',
+  ])
+  expect(await m.copied('copy-config')).toBe(`Host server\n  LocalForward 4748 ${SOCKET}`)
+  expect(await m.copied('copy-ssh')).toBe(`ssh -L 4748:${SOCKET} server`)
+  expect(await m.copied('link-ssh')).toBe(signedIn(FAR))
+  const said = (await m.all()).join('\n')
+  for (const part of ['must end on server,', 'take the next free number', "Tailscale isn't running on server"]) expect(said).toContain(part)
+  await m.ui.unmount()
+})
+
+test('once SSH is seen to work it comes first, with its own port and no more of the setup', async ($, on) => {
+  const seen = Date.now() - 3 * 3_600_000
+  const at = { far: 'now', seen, remote: 'http://127.0.0.1:4760/' }
+  const m = await mapped($, on, at, OVER_SSH)
+  expect(m.text).toContain('On your own computer, over SSH: http://127.0.0.1:4760/')
+  expect(m.text).not.toContain('ssh -L')
+  expect(await m.ways()).toEqual([
+    '✓ Your own computer, over SSH: working now',
+    '✓ A browser on this machine: ready',
+    '○ Through your own computer to your tailnet, a phone too: not seen yet',
+  ])
+  expect(await m.copied('link-ssh')).toBe(signedIn('http://127.0.0.1:4760/'))
+  expect(await m.copied('copy-relay')).toBe(RELAY_SERVE)
+  expect((await m.all()).join()).not.toContain('LocalForward')
+  await m.print(up({ ...at, far: 'before' }))
+  expect((await m.ways())[0]).toBe('✓ Your own computer, over SSH: set up, last used 3 h ago')
+  // With a route of its own, there is no need to go through another computer.
+  await m.print(up({ ...at, ...TAILNET }))
+  expect(await m.ways()).toEqual([
+    '✓ Your own computer, over SSH: working now',
+    '✓ Any device in your tailnet, a phone too: ready',
+    '✓ A browser on this machine: ready',
+  ])
+  await m.ui.unmount()
+})
+
+test('a name that came without the key gets none until the person says it is theirs', async ($, on) => {
+  const at = { far: 'now', relay: RELAY, relayUse: 'now' }
+  const m = await mapped($, on, at, OVER_SSH)
+  expect(m.text).not.toContain(RELAY)
+  expect((await m.ways())[1]).toBe('! Through your own computer to your tailnet, a phone too: check the name')
+  expect((await m.all()).join('\n')).toContain('Check that this is your own computer.')
+  expect([await m.has('link-relay'), await m.has('code')]).toEqual([false, false])
+  await m.ui.press({ key: 'mine' })
+  expect((await m.ways())[1]).toBe('✓ Through your own computer to your tailnet, a phone too: working now')
+  expect(await m.copied('link-relay')).toBe(signedIn(RELAY))
+  // It holds while the address is said again, and for this name alone.
+  await m.print(up({ ...at, relayUse: 'before' }))
+  expect((await m.ways())[1]).toBe('✓ Through your own computer to your tailnet, a phone too: set up')
+  await m.ui.press({ key: 'code' })
+  expect(await m.has('hide')).toBe(true)
+  await m.print(up({ ...at, relay: 'https://other.example.ts.net/' }))
+  expect([await m.has('hide'), await m.has('link-relay'), await m.has('mine')]).toEqual([false, false, true])
+  // One that came with the key needs no word from anybody.
+  await m.print(up({ ...at, isRelayMine: true }))
+  // The code that was open for another name stays away.
+  expect([await m.has('hide'), await m.copied('link-relay')]).toEqual([false, signedIn(RELAY)])
+  await m.ui.unmount()
+})
+
+test('the QR code shows after a press alone, and goes with the view', async ($, on) => {
+  const m = await mapped($, on, TAILNET)
+  const isDrawn = async () => (await m.all()).some((line: string) => /[▀▄█]/.test(line))
+  expect(await isDrawn()).toBe(false)
+  await m.ui.press({ key: 'code' })
+  const lines = (await m.all()).filter((line: string) => /^[ ▀▄█]+$/.test(line))
+  expect(lines).toEqual(linesOf(qrOf(signedIn(SHARED))!))
+  expect((await m.all()).join()).not.toContain(KEY)
+  // News of the address leaves it there.
+  await m.print(up({ ...TAILNET, far: 'now' }))
+  expect(await isDrawn()).toBe(true)
+  await m.ui.redraw({ ...PANE.props, bodyColumns: 44 })
+  expect(await isDrawn()).toBe(false)
+  expect((await m.all()).join()).toContain('needs a pane 45 columns wide, and this one has 44')
+  await m.ui.redraw({ ...PANE.props, bodyColumns: 45 })
+  expect(await isDrawn()).toBe(true)
+  await m.ui.press({ key: 'hide' })
+  expect([await isDrawn(), await m.has('code')]).toEqual([false, true])
+  // Whatever else is shown, it is not there when the map is shown again.
+  for (const leave of [() => m.ui.press({ key: 'graph' }), () => m.print({ open: 'mutex' })]) {
+    await m.ui.press({ key: 'code' })
+    expect(await isDrawn()).toBe(true)
+    await leave()
+    expect(await isDrawn()).toBe(false)
+    const again = $.command.run(run('map'))
+    await m.settle()
+    await m.print(up(TAILNET))
+    await again
+    expect([await isDrawn(), await m.has('code')]).toEqual([false, true])
+  }
+  await m.ui.unmount()
+})
+
+test('what is in the way is said: Funnel, a taken port, no socket, an older version', async ($, on) => {
+  const m = await mapped($, on, { tailscale: 'public', serve: SERVE })
+  expect((await m.ways())[1]).toBe('! Any device in your tailnet, a phone too: open to the internet, so ignored')
+  expect(await m.copied('copy-serve')).toBe(SERVE)
+  const says = async (part: string) => expect((await m.all()).join('\n')).toContain(part)
+  await says('has Funnel on')
+  await m.print(up({ note: 'Port 4747 is taken.', local: 'http://127.0.0.1:5000/', tailscale: 'none' }))
+  await says('Port 4747 is taken.')
+  await says('which is taken now')
+  expect(await m.has('copy-serve')).toBe(false)
+  expect(await m.copied('link-local')).toBe(signedIn('http://127.0.0.1:5000/'))
+  await m.print(up({ sshNote: 'SSH has no socket here.', config: '', far: 'unknown', remote: '' }))
+  await says('SSH has no socket here.')
+  expect(await m.has('copy-config')).toBe(false)
+  expect((await m.ways()).at(-1)).toContain('! Your own computer, over SSH: only by the port')
+  // As version 0.4.0 has it, once the session's own server has filled in what it can.
+  const { machine, local, remote, ssh, config, key } = up().address
+  await m.print({ address: { machine, local, tailnet: '', remote, ssh, config, sshNote: '', key, note: '', service: 'other', far: 'unknown', tailscale: 'unknown' } })
+  expect(await m.ways()).toEqual(['✓ A browser on this machine: ready', "○ Any device in your tailnet, a phone too: can't tell", "○ Your own computer, over SSH: can't tell"])
+  await says('An older version serves the page')
+  expect(await m.copied('copy-config')).toBe(config)
+  await m.ui.unmount()
+})
+
+test('a copy that fails is said', async ($, on) => {
+  const m = await mapped($, on)
+  m.w.isCopyable = false
+  await m.ui.press({ key: 'link-local' })
+  expect(m.w.toasts).toHaveLength(1)
+  expect(m.w.toasts[0]).not.toContain(KEY)
+  await m.ui.unmount()
 })
 
 test('a session that is on no page says why, and tries again when asked', async ($, on) => {
@@ -197,15 +371,12 @@ test('a reset makes the key in a process of its own, and shows the new link', as
   expect(text).not.toContain(KEY)
 })
 
-test('the reply says how SSH gets there, and nothing of the key', async ($, on) => {
-  const { settle, print } = world(on)
-  await $.session.start(start)
-  const ran = $.command.run(run('map'))
-  await settle()
-  await print(up({ local: 'http://127.0.0.1:5000/', ssh: 'ssh -L 4747:/a.sock machine', sshNote: 'Mind the port.' }))
-  const { text } = await ran
-  for (const part of ['http://127.0.0.1:5000/', 'ssh -L 4747:/a.sock machine', `there: ${LOCAL}`, 'Mind the port.']) expect(text).toContain(part)
-  expect(text).not.toContain(KEY)
+test('the reply has what is in the way too, and nothing of the key', async ($, on) => {
+  const m = await mapped($, on, { local: 'http://127.0.0.1:5000/', note: 'Port 4747 is taken.', sshNote: 'Mind the port.' }, OVER_SSH)
+  for (const part of ['Port 4747 is taken.', `ssh -L 4748:${SOCKET} server`, `Then open ${FAR}`, 'Mind the port.']) expect(m.text).toContain(part)
+  expect(m.text).not.toContain('key=')
+  expect(m.text).not.toContain(KEY)
+  await m.ui.unmount()
 })
 
 for (const mapPort of [80, 70_000, 47.5]) {

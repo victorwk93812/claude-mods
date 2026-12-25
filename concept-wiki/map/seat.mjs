@@ -5,6 +5,7 @@
 // find that one there and join it.
 import { hostname } from 'node:os'
 
+import { farPort, overSsh } from './address.mjs'
 import { callUp, pair, REPLY_MS } from './channel.mjs'
 import { controlSocket, placesIn } from './control.mjs'
 import { makeHub } from './hub.mjs'
@@ -30,9 +31,10 @@ const NOTES = {
 }
 
 /**
- * `onAddress` hears the hub's address and, as `service`, whether the hub is the
- * service: 'off', 'on', or 'other' for one of another version. `onWaiting` hears why
- * this session is on no page, and `onOrder` what the page asks of it.
+ * `onAddress` hears the hub's address, this `machine`'s name and, as `service`, whether
+ * the hub is the service: 'off', 'on', or 'other' for one of another version.
+ * `onWaiting` hears why this session is on no page, and `onOrder` what the page asks
+ * of it.
  */
 export function takeSeat({ wanted, folder, run, onAddress, onWaiting, onOrder, onFailure }) {
   const places = placesIn(stateFolder, hostname())
@@ -68,6 +70,12 @@ export function takeSeat({ wanted, folder, run, onAddress, onWaiting, onOrder, o
     timer = setTimeout(() => inTurn(() => settle(false)), ms)
   }
 
+  /** An address in full: a hub of version 0.4.0 can't say how it is reached, nor the lines for SSH. */
+  const inFull = address =>
+    address.far
+      ? address
+      : { ...address, ...(!address.sshNote && overSsh(places.browser, farPort(wanted))), far: 'unknown', tailscale: address.tailnet ? 'on' : 'unknown' }
+
   function enter(channel, { version: other, isService }) {
     const service = !isService ? 'off' : other === version ? 'on' : 'other'
     link = channel
@@ -84,7 +92,7 @@ export function takeSeat({ wanted, folder, run, onAddress, onWaiting, onOrder, o
     channel.onLine(said => {
       if (said.yield === true) mayTakeAt = Date.now() + YIELD_MS
       else if (said.heard === true) heard(true)
-      else if (said.address) onAddress({ ...said.address, service })
+      else if (said.address) onAddress({ ...inFull(said.address), machine: hostname(), service })
       else onOrder(said)
     })
   }

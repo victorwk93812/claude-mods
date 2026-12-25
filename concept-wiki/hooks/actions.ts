@@ -4,6 +4,7 @@ import type { Host } from './host'
 import * as ask from './ask'
 import { DAY, dueNodes, findNode, newNode, nodeOf, passageOf, plainTerms, schedule, slug } from './graph'
 import { changeGraph, folder, loadGraph, patchNode, readTurns, saveNote } from './store'
+import { inChat, phoneAddress } from './ways'
 
 const stops = new Map<string, AbortController>()
 
@@ -344,7 +345,12 @@ export async function saveDocs(io: Host): Promise<void> {
   await io.state.docs.set(now => ({ ...now, note: `Saved to .agent-summaries/concept-${held.nodeId}.md` }))
 }
 
-export const NO_MAP: MapInfo = { state: 'off', local: '', tailnet: '', remote: '', ssh: '', sshNote: '', key: '', note: '', service: 'off', error: '' }
+export const NO_MAP: MapInfo = {
+  state: 'off', machine: '', local: '', tailnet: '', tailscale: 'unknown', serve: '',
+  remote: '', far: 'unknown', seen: 0, ssh: '', config: '', sshNote: '',
+  relay: '', relayUse: 'never', isRelayMine: false, relayServe: '',
+  key: '', note: '', service: 'off', error: '',
+}
 // The same as the state holds, for a hook that waits on a change: what one hook
 // reads of the state is all from one moment.
 let mapNow = NO_MAP
@@ -371,7 +377,10 @@ let isClaimDue = false
 let busy = 0
 async function setMap(io: Host, value: Partial<MapInfo>): Promise<void> {
   const now = { ...NO_MAP, ...value }
+  const isElsewhere = phoneAddress(now) !== phoneAddress(mapNow)
   mapNow = now
+  // The code was asked for one address, and doesn't come back by itself for another.
+  if (isElsewhere) await go(io, ({ view }) => (view === 'code' ? { view: 'map' } : {}))
   await io.state.map.set(() => now)
   if (!isSettled()) return
   for (const wake of waiters) wake()
@@ -400,9 +409,12 @@ export async function showMap(io: Host): Promise<string> {
   if (now.error) return `The map isn't running: ${now.error}`
   if (now.state === 'waiting') return `This project isn't on the map's page: ${now.note}`
   if (now.state !== 'up') return 'The map is starting. Its address will be in the Concepts pane.'
-  const there = now.remote === now.local ? '' : `\nThe address there: ${now.remote}`
-  const at = now.tailnet || `${now.local}\nFrom another computer, first run: ${now.ssh}${there}${now.sshNote && `\n${now.sshNote}`}`
-  return `${now.note ? `${now.note}\n` : ''}Concept map: ${at}\nThe link that signs a browser in is in the Concepts pane.`
+  return inChat(now, await io.isOverSsh())
+}
+
+/** The person says that this address, as they see it, is their own computer's: it may have the key. */
+export async function trustRelay(io: Host, address: string): Promise<void> {
+  if (address && mapNow.relay === address) await setMap(io, { ...mapNow, isRelayMine: true })
 }
 
 /** Signs every browser out, in every session, and shows the new link. */
@@ -466,6 +478,8 @@ export async function startMap(io: Host, isWaiting = false): Promise<void> {
 const fieldsOf = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
 const str = (value: unknown): string => (typeof value === 'string' ? value : '')
+/** The word that `value` is, of those known, or else the first. */
+const oneOf = <const T extends readonly [string, ...string[]]>(known: T, value: unknown): T[number] => known.find(one => one === value) ?? known[0]
 
 /** Acts on one line from the map's server, none of it taken on trust. */
 async function hear(io: Host, line: string, tell: Tell): Promise<void> {
@@ -473,10 +487,16 @@ async function hear(io: Host, line: string, tell: Tell): Promise<void> {
   if (said.address === null) await setMap(io, { state: 'waiting', note: str(said.note) })
   const at = fieldsOf(said.address)
   if (str(at.local)) {
+    const relay = str(at.relay)
     await setMap(io, {
-      state: 'up', local: str(at.local), tailnet: str(at.tailnet), remote: str(at.remote), ssh: str(at.ssh),
-      sshNote: str(at.sshNote), key: str(at.key), note: str(at.note),
-      service: at.service === 'on' || at.service === 'other' ? at.service : 'off',
+      state: 'up', machine: str(at.machine) || 'this machine', local: str(at.local),
+      tailnet: str(at.tailnet), tailscale: oneOf(['unknown', 'on', 'none', 'public', 'off'], at.tailscale), serve: str(at.serve),
+      remote: str(at.remote), far: oneOf(['unknown', 'now', 'before', 'never'], at.far), seen: Number(at.seen) || 0,
+      ssh: str(at.ssh), config: str(at.config), sshNote: str(at.sshNote),
+      relay, relayUse: oneOf(['never', 'now', 'before'], at.relayUse), relayServe: str(at.relayServe),
+      // What the person said of a name holds for that name alone.
+      isRelayMine: relay !== '' && (at.isRelayMine === true || (mapNow.isRelayMine && mapNow.relay === relay)),
+      key: str(at.key), note: str(at.note), service: oneOf(['off', 'on', 'other'], at.service),
     })
   }
   if (str(said.open) && nodeOf(await loadGraph(io), str(said.open))) await openNode(io, str(said.open))
