@@ -31,6 +31,9 @@ export function waysOf(at: MapInfo, isOverSsh: boolean): { way: Way; address: st
 /** Where a phone gets to, once its name is known to be the person's own; '' when nowhere. */
 export const phoneAddress = (at: MapInfo) => at.tailnet || (at.isRelayMine ? at.relay : '')
 
+/** Whether a way that leads here from elsewhere is known to work. */
+export const isReached = (at: MapInfo) => isSetUp(at) || phoneAddress(at) !== ''
+
 const NAMES: Record<Way, string> = {
   local: 'In a browser on this machine',
   ssh: 'On your own computer, over SSH',

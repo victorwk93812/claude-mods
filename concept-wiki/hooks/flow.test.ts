@@ -1,5 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
-import type { On } from 'claude-code'
+import type { On, RenderElement } from 'claude-code'
+
+import { newNode } from './graph'
+import { columnsOf } from './room'
 
 const PANE = {
   plugin: 'concept-wiki',
@@ -139,7 +142,7 @@ test('a clicked term opens a child, and Back returns', async ($, on) => {
   await settle()
 
   expect(graph()['bounded-channel']).toMatchObject({ parent: 'backpressure', title: 'Bounded channel' })
-  expect(await ui.find({ type: 'Text', text: 'Backpressure › Bounded channel' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'up-backpressure' })).toMatchObject({ text: 'Backpressure' })
   await ui.press({ key: 'back' })
   await settle()
   expect(await ui.find({ type: 'Input', key: 'ask' })).toMatchObject({ props: { placeholder: 'Ask about Backpressure' } })
@@ -299,5 +302,146 @@ test('with no session chosen, a draft can only be saved', async ($, on) => {
   await settle()
   expect(w.sent).toHaveLength(0)
   expect(w.files.has('/p/.agent-summaries/concept-backpressure.md')).toBe(true)
+  await ui.unmount()
+})
+
+const DAY = 86_400_000
+const paneOf = (bodyColumns: number, bodyRows = 40) => ({
+  ...PANE,
+  props: { ...PANE.props, bodyColumns, scroll: { offset: 0, bodyRows } },
+})
+const indexOf = (...nodes: ReturnType<typeof newNode>[]) => ({
+  [`${DIR}/graph.json`]: JSON.stringify({ version: 1, nodes: Object.fromEntries(nodes.map(n => [n.id, n])) }),
+})
+const propsOf = (one: RenderElement) => ('props' in one ? one.props ?? {} : {}) as Record<string, any>
+const childrenOf = (one: RenderElement): (RenderElement | string)[] =>
+  'children' in one && Array.isArray(one.children) ? (one.children as (RenderElement | string)[]) : []
+// A Button of one string holds it as its label.
+const textOf = (one: RenderElement | string): string =>
+  typeof one === 'string' ? one : childrenOf(one).map(textOf).join('') || String(propsOf(one).label ?? '')
+const all = (one: RenderElement | string): RenderElement[] =>
+  typeof one === 'string' ? [] : [one, ...childrenOf(one).flatMap(all)]
+
+// A small project: each sign once, a deep branch, and titles two columns a letter.
+function sample() {
+  const now = Date.now()
+  const base = { summary: 'What it is.', visited: now - 3 * DAY }
+  const later = { level: 1, due: now + 2 * DAY }
+  return [
+    { ...newNode('Tensor network', {}, 1), ...base, review: later, visited: now },
+    { ...newNode('Contraction order', { parent: 'tensor-network' }, 2), ...base, review: { level: 0, due: now - DAY } },
+    { ...newNode('矩陣乘積態與它的許多用途以及一些更長的說明文字', { parent: 'contraction-order' }, 3), ...base, isUnclear: true },
+    { ...newNode('Slicing', { parent: 'contraction-order' }, 4), ...base, open: ['When to stop'], review: { level: 0, due: now - DAY } },
+  ]
+}
+
+test('at any width the list keeps its lines, signs and last column inside the pane', async ($, on) => {
+  world(on, indexOf(...sample()))
+  await $.session.start(start)
+  for (const columns of [36, 40, 60, 100]) {
+    const ui = await $.ui.mount(paneOf(columns))
+    const rows = all(await ui.drawn()).filter(one => one.type === 'Box' && String(propsOf(one).key).startsWith('row-'))
+    expect(rows.map(row => textOf(row).replace(/^(.*?)(due|unclear|now|3d)$/, (_, __, end) => `${textOf(row).slice(0, 7)}|${end}`))).toEqual([
+      '✓ ▾Tens|now', '● └─▾Co|due', '?   ├──|unclear', '?   └──|due',
+    ])
+    for (const row of rows) {
+      const parts = childrenOf(row)
+      const card = all(parts.at(-1)!).find(one => propsOf(one).width)!
+      const before = parts.slice(0, -1).reduce((sum, part) => sum + columnsOf(textOf(part)), 0)
+      // One column of the title's button is its mark, and one is the scrollbar's.
+      expect(before + 1 + propsOf(card).width + 1).toBe(columns)
+    }
+    await ui.unmount()
+  }
+})
+
+test('the header names the views, marks the open one and fits', async ($, on) => {
+  const { settle } = world(on, indexOf(...sample()))
+  await $.session.start(start)
+  for (const columns of [36, 60, 100]) {
+    const ui = await $.ui.mount(paneOf(columns))
+    for (const [key, heavy] of [['graph', 8], ['brief', 5]] as const) {
+      await ui.press({ key })
+      await settle()
+      const drawn = all(await ui.drawn())
+      expect(['graph', 'map', 'review', 'brief'].map(k => textOf(drawn.find(one => one.type === 'Button' && propsOf(one).key === k)!)))
+        .toEqual(['Concepts', 'Map', 'Review 2', 'Brief'])
+      const line = textOf(drawn.find(one => one.type === 'Text' && textOf(one).includes('━'))!)
+      expect(columnsOf(line)).toBe(columns)
+      expect(line.match(/━+/)![0]).toHaveLength(heavy)
+    }
+    await ui.press({ key: 'graph' })
+    // The facts it has no room for are left out whole.
+    expect((await ui.find({ type: 'Text', text: '2 unclear' })) !== undefined).toBe(columns > 40)
+    await ui.unmount()
+  }
+})
+
+test('a low pane gives its rows to the list, a tall one shows the details in full', async ($, on) => {
+  world(on, indexOf(...sample()))
+  await $.session.start(start)
+  const low = await $.ui.mount(paneOf(36, 8))
+  expect(await low.find({ type: 'Text', text: 'What it is.' })).toBeUndefined()
+  expect(await low.find({ type: 'Button', key: 'open-slicing' })).toBeDefined()
+  // What there is to press stays out of the part that scrolls.
+  await low.press({ key: 'brief' })
+  const scrolled = all(await low.drawn()).find(one => propsOf(one).overflowY === 'scroll')!
+  expect(textOf(scrolled)).not.toContain('Write the brief')
+  expect(await low.find({ type: 'Button', key: 'write' })).toBeDefined()
+  await low.press({ key: 'graph' })
+  await low.unmount()
+  const tall = await $.ui.mount(paneOf(60))
+  expect(await tall.find({ type: 'Text', text: 'When to stop' })).toBeDefined()
+  await tall.press({ key: 'continue' })
+  expect(await tall.find({ type: 'Input', key: 'ask' })).toMatchObject({ props: { placeholder: 'Ask about Tensor network' } })
+  await tall.unmount()
+})
+
+test('300 concepts with full details still draw', async ($, on) => {
+  const now = Date.now()
+  const ids = Array.from({ length: 300 }, (_, i) => `concept-${i}`)
+  const nodes = ids.map((id, i) => ({
+    ...newNode(`Concept ${i}`, { parent: i % 10 ? ids[i - 1]! : null }, i),
+    summary: 'A sentence of some length that says what this is. '.repeat(12),
+    open: ['The first open point', 'The second one', 'And a third'].map(point => point.padEnd(110, ' and more')),
+    related: ids.slice(0, 8),
+    lastQuestion: 'Why is this so?'.padEnd(190, ' And this?'),
+    visited: now - i * DAY,
+    review: { level: 2, due: now - DAY },
+  }))
+  world(on, indexOf(...nodes))
+  await $.session.start(start)
+  const ui = await $.ui.mount(paneOf(120, 60))
+  const keys = (await ui.findAll({ type: 'Button' })).map(one => String(one.key))
+  expect(keys.filter(key => key.startsWith('open-'))).toHaveLength(200)
+  expect(await ui.find({ type: 'Text', text: '100 more are not shown' })).toBeDefined()
+  // Past 100,000 letters the engine leaves the rest of a drawing out.
+  expect(textOf(await ui.drawn()).length < 80_000).toBe(true)
+  expect(await ui.find({ type: 'Button', key: 'continue' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a review counts its way through what is due, and ends', async ($, on) => {
+  const { graph, settle } = world(on, indexOf(...sample()))
+  await $.session.start(start)
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'review' })
+  await settle()
+  expect(await ui.find({ type: 'Text', text: '1 of 2' })).toBeDefined()
+  await ui.input({ key: 'recall', text: 'from memory' })
+  await settle()
+  // Coming back finds the same question, and asks no new one.
+  await ui.press({ key: 'graph' })
+  await ui.press({ key: 'review' })
+  await settle()
+  expect(await ui.find({ type: 'Text', text: 'from memory' })).toBeDefined()
+  expect((await ui.find({ type: 'Button', key: 'grade-got' }))!.text).toContain('Got it · 3d')
+  await ui.press({ key: 'grade-got' })
+  await settle()
+  expect(await ui.find({ type: 'Text', text: '2 of 2' })).toBeDefined()
+  await ui.press({ key: 'forgot' })
+  await settle()
+  expect(await ui.find({ type: 'Text', text: '2 concepts reviewed' })).toBeDefined()
+  expect(Object.values(graph()).filter(n => n.review?.due > Date.now())).toHaveLength(3)
   await ui.unmount()
 })

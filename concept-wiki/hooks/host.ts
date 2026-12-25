@@ -22,7 +22,7 @@ export type Host = {
   isOverSsh: () => Promise<boolean>
   /** Whether a link in Markdown shows as a link here, and not as its address. */
   hasLinks: () => Promise<boolean>
-  ui: Pick<EngineInterface['ui'], 'toast' | 'status' | 'open' | 'scroll' | 'copy'>
+  ui: Pick<EngineInterface['ui'], 'toast' | 'status' | 'open' | 'scroll' | 'focus' | 'copy'>
   model: Pick<EngineInterface['model'], 'complete' | 'stream'>
   session: Pick<EngineInterface['session'], 'root' | 'id' | 'model' | 'send'>
   fs: Pick<EngineInterface['fs'], 'read' | 'write' | 'exists' | 'stat' | 'list' | 'copy'>

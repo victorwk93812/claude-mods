@@ -92,7 +92,14 @@ export function cleanGraph(raw: unknown): Graph | undefined {
   return { version: 1, nodes: Object.fromEntries(kept.map(n => [n.id, n])) }
 }
 
-export type Row = { node: ConceptNode; depth: number; children: number; isCollapsed: boolean }
+export type Row = {
+  node: ConceptNode
+  depth: number
+  /** The lines that lead to it, two columns for each step down. */
+  guide: string
+  children: number
+  isCollapsed: boolean
+}
 
 export function treeRows(graph: Graph, collapsed: readonly string[]): Row[] {
   const nodes = allNodes(graph)
@@ -103,13 +110,16 @@ export function treeRows(graph: Graph, collapsed: readonly string[]): Row[] {
   }
   const rows: Row[] = []
   const seen = new Set<string>()
-  const walk = (node: ConceptNode, depth: number, isShown: boolean) => {
+  const walk = (node: ConceptNode, depth: number, isShown: boolean, lead = '', turn = '') => {
     if (seen.has(node.id)) return
     seen.add(node.id)
-    const children = (childrenOf.get(node.id) ?? []).sort((a, b) => a.created - b.created)
+    const children = (childrenOf.get(node.id) ?? []).filter(n => !seen.has(n.id)).sort((a, b) => a.created - b.created)
     const isCollapsed = collapsed.includes(node.id)
-    if (isShown) rows.push({ node, depth, children: children.length, isCollapsed })
-    for (const child of children) walk(child, depth + 1, isShown && !isCollapsed)
+    if (isShown) rows.push({ node, depth, guide: lead + turn, children: children.length, isCollapsed })
+    const below = depth ? lead + (turn === '└─' ? '  ' : '│ ') : ''
+    for (const child of children) {
+      walk(child, depth + 1, isShown && !isCollapsed, below, child === children.at(-1) ? '└─' : '├─')
+    }
   }
   const recent = [...nodes].sort((a, b) => b.visited - a.visited)
   for (const node of recent) if (!nodeOf(graph, node.parent)) walk(node, 0, true)
@@ -128,10 +138,27 @@ export const ancestors = (graph: Graph, id: string): ConceptNode[] => {
   return found
 }
 
+export const isDue = (node: ConceptNode, now: number): boolean =>
+  node.review !== null && node.review.due <= now && node.summary !== ''
+
 export const dueNodes = (graph: Graph, now: number): ConceptNode[] =>
   allNodes(graph)
-    .filter(n => n.review && n.review.due <= now && n.summary)
+    .filter(n => isDue(n, now))
     .sort((a, b) => a.review!.due - b.review!.due)
+
+export const isUnsure = (node: ConceptNode): boolean => node.isUnclear || node.open.length > 0
+/** Whether a review went well enough for it to stay away longer. */
+export const isRecalled = (node: ConceptNode): boolean => (node.review?.level ?? 0) > 0
+
+/** The last opened concept. */
+export const latest = (graph: Graph): ConceptNode | undefined =>
+  allNodes(graph).reduce<ConceptNode | undefined>((best, n) => (best && best.visited >= n.visited ? best : n), undefined)
+
+/** The review that comes next, of those not due yet. */
+export const nextReview = (graph: Graph, now: number): ConceptNode | undefined =>
+  allNodes(graph)
+    .filter(n => n.review && n.review.due > now && n.summary)
+    .sort((a, b) => a.review!.due - b.review!.due)[0]
 
 export function schedule(level: number, grade: Grade, now: number): { level: number; due: number } {
   const next = grade === 'got' ? Math.min(level + 1, INTERVALS.length - 1) : grade === 'partly' ? level : 0
@@ -144,6 +171,22 @@ export function ago(then: number, now: number): string {
   if (days >= 1) return days === 1 ? 'yesterday' : `${days} days ago`
   const minutes = Math.floor((now - then) / 60_000)
   return minutes < 1 ? 'just now' : minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} h ago`
+}
+
+/** The same in the few columns at the end of a row. */
+export function age(then: number, now: number): string {
+  if (!then) return ''
+  const minutes = Math.floor((now - then) / 60_000)
+  if (minutes < 1) return 'now'
+  if (minutes < 60) return `${minutes}m`
+  if (minutes < 60 * 24) return `${Math.floor(minutes / 60)}h`
+  const days = Math.floor(minutes / (60 * 24))
+  return days < 60 ? `${days}d` : days < 730 ? `${Math.floor(days / 30)}mo` : `${Math.floor(days / 365)}y`
+}
+
+export function ahead(due: number, now: number): string {
+  const days = Math.ceil((due - now) / DAY)
+  return days <= 0 ? 'now' : days === 1 ? 'in a day' : `in ${days} days`
 }
 
 const outsideCode = (markdown: string, change: (part: string) => string): string =>

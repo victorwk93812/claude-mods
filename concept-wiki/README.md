@@ -19,16 +19,38 @@ In a Claude Code terminal session:
 - `/concepts map` puts the project on a page for your browser, with a zoomable map (needs Node); `/concepts map reset` signs every browser out
 - `/concepts map service` gives the command that keeps that page up when no session is open
 
-Highlighting and hover cards need the fullscreen terminal view. Answers, summaries and concept detection use your normal Claude usage.
+The Concepts pane has four views, named in its top line: **Concepts**, **Map**, **Review** and **Brief**. Click a name, or move with Tab and press Enter.
+
+**Concepts** lists what you have, each concept under the one it came up in. A sign in front says how you stand with it. The end of the row says `due`, `unclear`, or how long ago you opened it:
+
+| Sign | Meaning |
+| --- | --- |
+| `●` | due for review |
+| `?` | unclear: you marked it, or a question about it is still open |
+| `✓` | you recalled it in a review |
+| `…` | an answer is being written |
+
+Point at a row to read its summary and open questions under the list, and click it to open its chat. `▾` folds a branch. **Continue with** goes back to the concept you opened last. In a low pane the list has all the room, and the details are left out.
+
+In a **chat**, the top line is the way back: click any concept in it. Type a question at the bottom, or use the row above it:
+
+- **Dig into code** has the project's own code read for the concept.
+- **Still unclear** marks it with `?`, until you press **Clear now**.
+- **Docs** writes a note from the chat, for you to check and save.
+- **To main chat** puts the concept into your prompt.
+
+**Review** asks about one concept after another until none is due. Each grade says when the concept comes back, such as `Got it · 7d`. While the pane has the keys, Enter takes the suggested grade.
+
+Highlighting and hover details need the fullscreen terminal view. Answers, summaries and concept detection use your normal Claude usage.
 
 Panes are drawn in the terminal, not on claude.ai or a phone, so questions you send from there stay in the main chat. The browser map works there, in a tab of its own.
 
 ## The browser map
 
-Run `/concepts map` in a project. The Concepts pane then shows two things:
+Run `/concepts map` in a project, or open **Map** in the Concepts pane. For each way to the page it then shows:
 
 - **An address to bookmark.** It is the same for all your projects, and from one session to the next.
-- **A sign-in link**, which is that address with a key in it. Open it once in each browser you use. The key stays in that browser, and the address alone is enough from then on.
+- **Copy sign-in link**, for that address with a key in it. Open the link once in each browser you use. The key stays in that browser, and the address alone is enough from then on.
 
 The page opens on the list of your projects. Each shows whether it is online or offline, how many concepts it has, and how many are due or still unclear. A project is added when a session puts it on the page. With no concepts yet, it is listed only while that session is open: open it there and press **New concept** to make the first. Once it has one, it stays.
 
@@ -73,7 +95,7 @@ a phone in your tailnet
 
 - **Numbers.** 4747 is a machine's own map. Give each server you reach over SSH the next free number on your computer, and in the tailnet the same last digits with 87 in front.
 - **Signing in.** Every address is signed in once by itself, in each browser, with the link from the machine that its projects are on.
-- **What works now.** The Concepts pane, after `/concepts map`, shows the ways to the page of that machine, which of them work, and the commands for the others.
+- **What works now.** The map in the Concepts pane shows the ways to the page of that machine, which of them work, and the commands for the others. Once one leads there from elsewhere, those not set up are a line each: **How** opens the commands, and closes them again.
 
 ### With Tailscale
 
@@ -99,7 +121,7 @@ Host cluster
   LocalForward 4749 /home/you/.local/state/concept-wiki/map-node1.sock
 ```
 
-- **The path** is in the Concepts pane until the forward works, ready to copy. It stays the same from one session to the next.
+- **The path** is in the Concepts pane until the forward works, ready to copy, or under **How**. It stays the same from one session to the next.
 - **A socket and not a port**, as other users of the server can take a port, but can't get into your folder.
 - **The connection has to end where Claude Code runs.** On a cluster that is one node, often behind a login node: `ProxyJump` goes through that. A home folder that the nodes share shows the socket's file on all of them, but it answers only on the one in its name.
 - **It works while you are connected.** To keep it open without a terminal, run `ssh -N server`.

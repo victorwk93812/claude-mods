@@ -20,6 +20,13 @@ export function later(io: Host, work: () => Promise<unknown>): void {
 export const go = (io: Host, change: (now: Ui) => Partial<Ui>) =>
   io.state.ui.set(now => ({ ...now, ...change(now) }))
 
+/** Folds a part of the map's view out or in. What comes out is brought into sight. */
+export async function fold(io: Host, part: string): Promise<void> {
+  const isOpen = (await io.state.ui.get()).opened.includes(part)
+  await go(io, ({ opened }) => ({ opened: isOpen ? opened.filter(one => one !== part) : [...opened, part] }))
+  if (!isOpen) void io.ui.scroll({ to: { key: `out-${part}` }, in: PANE }).catch(() => undefined)
+}
+
 export const openPane = (io: Host) => io.ui.open({ id: PANE, title: 'Concepts', columns: 64, focus: true })
 
 const turn = (role: Turn['role'], text: string, kind: Turn['kind'] = 'chat'): Turn => ({
@@ -224,9 +231,19 @@ export async function toMain(io: Host, id: string): Promise<void> {
   await io.prompt.fill({ text: `About ${node.title} (${node.summary || 'see my concept notes'}): `, mode: 'append' })
 }
 
-export async function startReview(io: Host): Promise<void> {
+/** Puts the keys on what comes next, if the pane has them: nothing is taken from the prompt. */
+const point = (io: Host, key: string) => void io.ui.focus({ requestId: PANE, key }).catch(() => undefined)
+
+/** Goes on with the review that is open, if its concept is still due, else starts one. */
+export async function openReview(io: Host): Promise<void> {
+  const { now } = await io.state.review.get()
+  const isDue = dueNodes(await io.state.graph.get(), Date.now()).some(node => node.id === now?.id)
+  await (isDue ? go(io, () => ({ view: 'review' })) : startReview(io))
+}
+
+export async function startReview(io: Host, reviewed = 0): Promise<void> {
   const node = dueNodes(await io.state.graph.get(), Date.now())[0]
-  await go(io, () => ({ view: 'review' }))
+  await go(io, () => ({ view: 'review', reviewed }))
   if (!node) {
     await io.state.review.set(() => ({ now: null }))
     return
@@ -237,6 +254,7 @@ export async function startReview(io: Host): Promise<void> {
   await io.state.review.set(held =>
     held.now?.id === node.id ? { now: { ...base, question, isBusy: false } } : held,
   )
+  point(io, 'recall')
 }
 
 export async function answerReview(io: Host, given: string): Promise<void> {
@@ -254,6 +272,8 @@ export async function answerReview(io: Host, given: string): Promise<void> {
       feedback: got?.feedback || 'I could not grade that one. Pick how it went.',
     },
   }))
+  void io.ui.scroll({ to: 'end', in: PANE }).catch(() => undefined)
+  if (got) point(io, `grade-${got.grade}`)
 }
 
 /** Saves how a review went, then moves to the next one. */
@@ -266,7 +286,7 @@ export async function settleReview(io: Host, grade: Grade): Promise<void> {
     isUnclear: grade === 'missed' ? true : node.isUnclear,
   }))
   await saveNote(io, now.id)
-  await startReview(io)
+  await startReview(io, (await io.state.ui.get()).reviewed + 1)
 }
 
 const EMPTY_DOC: Doc = { nodeId: null, text: '', isBusy: false, note: '' }
@@ -412,9 +432,17 @@ export async function showMap(io: Host): Promise<string> {
   return inChat(now, await io.isOverSsh())
 }
 
+/** Goes to the map as it is, or starts it when there is none to see. */
+export const openMap = (io: Host): Promise<unknown> =>
+  mapNow.state === 'up' ? go(io, () => ({ view: 'map' })) : showMap(io)
+
+// The address the person said is their own computer's, for as long as this session lasts.
+let trusted = ''
 /** The person says that this address, as they see it, is their own computer's: it may have the key. */
 export async function trustRelay(io: Host, address: string): Promise<void> {
-  if (address && mapNow.relay === address) await setMap(io, { ...mapNow, isRelayMine: true })
+  if (!address || mapNow.relay !== address) return
+  trusted = address
+  await setMap(io, { ...mapNow, isRelayMine: true })
 }
 
 /** Signs every browser out, in every session, and shows the new link. */
@@ -494,8 +522,7 @@ async function hear(io: Host, line: string, tell: Tell): Promise<void> {
       remote: str(at.remote), far: oneOf(['unknown', 'now', 'before', 'never'], at.far), seen: Number(at.seen) || 0,
       ssh: str(at.ssh), config: str(at.config), sshNote: str(at.sshNote),
       relay, relayUse: oneOf(['never', 'now', 'before'], at.relayUse), relayServe: str(at.relayServe),
-      // What the person said of a name holds for that name alone.
-      isRelayMine: relay !== '' && (at.isRelayMine === true || (mapNow.isRelayMine && mapNow.relay === relay)),
+      isRelayMine: relay !== '' && (at.isRelayMine === true || relay === trusted),
       key: str(at.key), note: str(at.note), service: oneOf(['off', 'on', 'other'], at.service),
     })
   }
