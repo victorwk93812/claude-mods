@@ -16,7 +16,8 @@ In a Claude Code terminal session:
 - `/concepts this` uses the text you highlighted
 - `/concepts review` asks a short recall question about concepts that are due
 - `/concepts brief` writes a talk-through of the project
-- `/concepts map` serves a zoomable map for your browser (needs Node); `/concepts map reset` signs every browser out
+- `/concepts map` puts the project on a page for your browser, with a zoomable map (needs Node); `/concepts map reset` signs every browser out
+- `/concepts map service` gives the command that keeps that page up when no session is open
 
 Highlighting and hover cards need the fullscreen terminal view. Answers, summaries and concept detection use your normal Claude usage.
 
@@ -26,18 +27,24 @@ Panes are drawn in the terminal, not on claude.ai or a phone, so questions you s
 
 Run `/concepts map` in a project. The Concepts pane then shows two things:
 
-- **An address to bookmark.** It stays the same from one session to the next.
+- **An address to bookmark.** It is the same for all your projects, and from one session to the next.
 - **A sign-in link**, which is that address with a key in it. Open it once in each browser you use. The key stays in that browser, and the address alone is enough from then on.
 
-In the map you can:
+The page opens on the list of your projects. Each shows whether it is online or offline, how many concepts it has, and how many are due or still unclear. A project is added when a session puts it on the page and it has a concept.
 
-- Click a concept to read its whole chat. **‹ Graph** or the browser's Back returns to the map.
+- **Online** means that a session with this mod is open there and on the page. You can read, ask and start concepts. Several projects can be online at once.
+- **Offline** means you can only read. To ask, open Claude Code in that project.
+- **Hide** takes a project off the list. It deletes nothing: the concepts stay in the project, a bookmark of it still opens, and a button at the end of the list shows what is hidden, so that you can bring it back.
+
+Click a project to open its map. **‹ Projects** or the browser's Back returns to the list, and you can bookmark a project or a concept. In the map you can:
+
+- Click a concept to read its whole chat. **‹ Graph** or Back returns to the map.
 - Type a follow-up under the chat, and watch the answer as it is written. It is saved like any other, and the terminal stays where it was.
 - Click an underlined term to go to that concept. A dashed term with a **+** has no page yet: clicking it makes one, with the passage it came from.
 - Press **New concept** to start from a title, with a passage and a question if you like.
 - Press **Open in terminal** to show the concept in the Concepts pane.
 
-Answers use your Claude usage, and at most three are written at once.
+Answers use your Claude usage, and at most three are written at once in a project.
 
 ### From another computer or a phone
 
@@ -65,17 +72,31 @@ If your line ends in `127.0.0.1:4747`, from before version 0.3.0, change it to t
 
 ### Which session answers
 
-The map works only while a session with this mod is open. One session at a time answers at the address, and the page shows its project's name.
+One of your open sessions serves the page, and the others join it. When that one ends, another takes over within a few seconds, at the same address. When the last one ends, the page is gone until you open a session with a map again, unless you set up the service below.
 
-- `/concepts map` gives the address to the session you run it in.
-- The session that had it waits, and takes it back when the other one ends.
-- If another program has the port, the map gets another port for that session alone, and the pane says so. SSH works as before.
+- A question goes to the session that is open in its project. With two sessions in one project, it goes to the one where you ran `/concepts map` last, else to the newest.
+- If a session closes while it is answering, the page says so.
+- If another program has the port, the page gets another port for the time being, and the pane says so. SSH works as before.
+- A session that still runs version 0.3.0 shows only its own project. `/concepts map` in a newer session takes the address from it.
+
+### Keeping the page up
+
+With the service, the page is there when no session is open, to read all your projects. It is optional, and needs Linux with systemd.
+
+Run `/concepts map service`, and then the command it gives you in a shell. The command sets up a systemd user unit, `concept-wiki-map.service`, with a copy of the files it needs in `~/.local/state/concept-wiki/service/`. It says what it did and how to undo it.
+
+- After you update this mod, run the command again. The Concepts pane reminds you when the versions differ.
+- To keep the service running while you are logged out, run `loginctl enable-linger`.
+- With `status` in place of `install`, the command says how the service is. With `uninstall`, it removes the service, and leaves your concepts, the list and the key.
+- With `run`, it serves the page in the terminal until you stop it. Use that where there is no systemd.
+
+On a machine you share with others you don't need the service: reach the page over SSH while you work there.
 
 ### Who can use it
 
-Anyone who has the key and can reach the address can read your concepts and ask questions on your Claude usage. Without the key, the page shows nothing of yours. If a sign-in link may have got out, run `/concepts map reset`: it makes a new key, and every browser has to sign in again.
+Anyone who has the key and can reach the address can read the concepts of all your projects, and ask questions on your Claude usage where one is online. Without the key, the page shows nothing of yours. If a sign-in link may have got out, run `/concepts map reset`: it makes a new key, and every browser has to sign in again.
 
-On a machine you share, reach the map over SSH with the socket. Another user can't put a page of their own in its place. They can do that at the port while none of your sessions is running, and a signed-in browser would then give them the key, so don't use the port there, with Tailscale or without. The machine's administrators can read everything either way.
+On a machine you share, reach the map over SSH with the socket. Another user can't put a page of their own in its place. They can do that at the port while neither a session of yours nor the service is running, and a signed-in browser would then give them the key, so don't use the port there, with Tailscale or without. The machine's administrators can read everything either way.
 
 ## Settings
 
@@ -97,9 +118,9 @@ echo '{"notesSession":"My notes"}' | claude plugin configure concept-wiki@victor
 
 The **Docs** view then shows a **Send to** button once a draft is ready.
 
-**Map port** (4747): the port of the browser map on this machine, from 1024 to 65535. If you change it, change the Tailscale setup to match.
+**Map port** (4747): the port of the browser map on this machine, from 1024 to 65535. If you change it, change the Tailscale setup to match, and run the service's command again if you use the service. All your projects share one page, at the port of the session or service that serves it.
 
-**Start the map with the session** (off by default): serve the map whenever a terminal session is open in a project that already has concepts, so the bookmark works without `/concepts map`. If another session has the address, this one waits for it.
+**Start the map with the session** (off by default): put a project that already has concepts online whenever you open a terminal session in it, so that the bookmark works and you can ask there without `/concepts map`.
 
 From a shell, both values are written as text:
 
@@ -111,4 +132,4 @@ echo '{"mapPort":"4750","mapWithSession":"true"}' | claude plugin configure conc
 
 `.concepts/` holds your questions and the answers, and is ignored by git at first. Delete `.concepts/.gitignore` to commit it, after checking it for anything private.
 
-The browser map's key and sockets are in `~/.local/state/concept-wiki/`, or under `$XDG_STATE_HOME` when that is set.
+The browser map's key, its sockets and the list of your projects (`projects-<machine>.json`) are in `~/.local/state/concept-wiki/`, or under `$XDG_STATE_HOME` when that is set.
