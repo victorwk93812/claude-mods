@@ -86,7 +86,7 @@ async function drawGraph(io: Host, e: PaneInput, t: Table) {
   return (
     <Box flexDirection="column">
       <Box gap={1}>
-        <Button key="map" onPress={() => act.showMap(io)}>Map</Button>
+        <Button key="map" onPress={() => act.later(io, () => act.showMap(io))}>Map</Button>
         <Button key="review" onPress={() => act.startReview(io)}>{due.size ? `Review ${due.size}` : 'Review'}</Button>
         <Button key="brief" onPress={() => act.showBrief(io)}>Brief</Button>
       </Box>
@@ -355,25 +355,45 @@ async function drawDocs(io: Host, t: Table) {
 async function drawMap(io: Host, t: Table) {
   const { Box, Text, Button } = t
   const held = await io.state.map.get()
+  const address = held.tailnet || held.local
+  const link = `${address}#key=${held.key}`
   return (
     <Box flexDirection="column" gap={1}>
       <Box gap={1}>
         {backToGraph(io, t)}
-        {held.error && <Button key="again" onPress={() => act.showMap(io)}>Start again</Button>}
+        {held.state === 'off' && (
+          <Button key="again" onPress={() => act.later(io, () => act.showMap(io))}>Start the map</Button>
+        )}
+        {held.state === 'waiting' && (
+          <Button key="claim" onPress={() => act.later(io, () => act.showMap(io))}>Show this project</Button>
+        )}
       </Box>
       {held.error && <Text color="error">The map isn't running: {held.error}</Text>}
-      {!held.error && !held.url && <Text dimColor>Starting…</Text>}
-      {held.url && (
+      {held.state === 'starting' && <Text dimColor>Starting…</Text>}
+      {held.state === 'waiting' && (
+        <Text>Another session's map is at the address. This one takes over when that ends, or now if you choose.</Text>
+      )}
+      {held.state === 'up' && (
         <Box flexDirection="column" gap={1}>
-          <Text>1. On your own computer, if this machine is remote:</Text>
-          <Text bold>{held.ssh}</Text>
-          <Text>2. Then open in its browser:</Text>
-          <Text bold>{held.url}</Text>
-          <Box gap={1}>
-            <Button key="copy-ssh" onPress={p => io.ui.copy({ text: held.ssh, surface: p.surface })}>Copy command</Button>
-            <Button key="copy-url" onPress={p => io.ui.copy({ text: held.url, surface: p.surface })}>Copy link</Button>
+          {held.note && <Text color="warning">{held.note}</Text>}
+          <Text>Bookmark this address:</Text>
+          <Text bold>{address}</Text>
+          {!held.tailnet && (
+            <Box flexDirection="column">
+              <Text>If this machine is remote, run this on your own computer first:</Text>
+              <Text bold>{held.ssh}</Text>
+            </Box>
+          )}
+          <Text>Open this link once in each browser, to sign it in:</Text>
+          <Text bold>{link}</Text>
+          <Box gap={1} flexWrap="wrap">
+            <Button key="copy-link" onPress={p => io.ui.copy({ text: link, surface: p.surface })}>Copy sign-in link</Button>
+            <Button key="copy-address" onPress={p => io.ui.copy({ text: address, surface: p.surface })}>Copy address</Button>
+            {!held.tailnet && <Button key="copy-ssh" onPress={p => io.ui.copy({ text: held.ssh, surface: p.surface })}>Copy command</Button>}
           </Box>
-          <Text dimColor>The link works only while this session runs. Clicking a concept there opens it here.</Text>
+          <Text dimColor>
+            Keep the link to yourself: with it, anyone who reaches the address can read your concepts and ask on your usage. /concepts map reset signs every browser out.
+          </Text>
         </Box>
       )}
     </Box>

@@ -50,7 +50,18 @@ export type Review = {
 
 export type Doc = { nodeId: string | null; text: string; isBusy: boolean; note: string }
 
-export type MapInfo = { url: string; ssh: string; error: string }
+export type MapInfo = {
+  /** `waiting`: another session answers at the address, and this one is next. */
+  state: 'off' | 'starting' | 'waiting' | 'up'
+  local: string
+  /** Its address on the tailnet; empty when no route leads to it. */
+  tailnet: string
+  ssh: string
+  /** Signs a browser in. For the pane alone: never in a reply or a log. */
+  key: string
+  note: string
+  error: string
+}
 
 declare module 'claude-code' {
   interface PluginState {
