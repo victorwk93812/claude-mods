@@ -10,6 +10,15 @@ const stops = new Map<string, AbortController>()
 
 const why = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 200)
 
+// A crash of Node ends in its version, below the error's own line, its stack and its fields.
+const ERROR_LINE = /^[\w.]*(?: \[)?\w*(?:Error|Exception)\b/
+const NO_REASON = /^(?:Node\.js v|\(Use `node )/
+/** The line that says what went wrong, of all that a script of Node's wrote; '' when none does. */
+function reasonIn(written: string): string {
+  const lines = written.split('\n').map(line => line.trimEnd()).filter(line => line && !NO_REASON.test(line))
+  return (lines.findLast(line => ERROR_LINE.test(line)) ?? lines.at(-1) ?? '').trim().slice(0, 200)
+}
+
 /** Runs work of its own, clear of the hook that asked for it. */
 export function later(io: Host, work: () => Promise<unknown>): void {
   io.clock.after(0, () => {
@@ -449,7 +458,7 @@ export async function trustRelay(io: Host, address: string): Promise<void> {
 /** Signs every browser out, in every session, and shows the new link. */
 export async function resetMap(io: Host): Promise<string> {
   const made = await io.process.run(['node', `${io.root}/map/reset.mjs`])
-  if (made.exitCode !== 0) return `No new key was made: ${made.stderr.trim().split('\n').at(-1)?.slice(0, 200)}`
+  if (made.exitCode !== 0) return `No new key was made: ${reasonIn(made.stderr)}`
   return `Every browser is signed out.\n${await showMap(io)}`
 }
 
@@ -472,7 +481,8 @@ export async function startMap(io: Host, isWaiting = false): Promise<void> {
   isMapUp = true
   await setMap(io, { state: 'starting' })
   later(io, async () => {
-    let error = 'it stopped'
+    let error = ''
+    let written = ''
     try {
       const argv = ['node', `${io.root}/map/server.mjs`, await folder(io), String(io.mapPort), ...(isWaiting ? ['--wait'] : [])]
       const { token } = await io.process.open({ argv })
@@ -486,7 +496,7 @@ export async function startMap(io: Host, isWaiting = false): Promise<void> {
         if ('exit' in piece) break
         const text = 'text' in piece ? piece.text : ''
         if (piece.stream === 'stderr') {
-          error = text.trim().split('\n').at(-1) || error
+          written = (written + text).slice(-20_000)
           continue
         }
         const lines = (rest + text).split('\n')
@@ -499,7 +509,7 @@ export async function startMap(io: Host, isWaiting = false): Promise<void> {
     } finally {
       isMapUp = isClaimDue = false
       server = undefined
-      await setMap(io, { error })
+      await setMap(io, { error: error || reasonIn(written) || 'it stopped' })
     }
   })
 }

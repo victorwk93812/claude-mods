@@ -108,7 +108,7 @@ a phone in your tailnet
 
 - **Numbers.** 4747 is a machine's own map. Give each server you reach over SSH the next free number on your computer, and in the tailnet the same last digits with 87 in front.
 - **Signing in.** Every address is signed in once by itself, in each browser, with the link from the machine that its projects are on.
-- **What works now.** The map in the Concepts pane shows the ways to the page of that machine, which of them work, and the commands for the others. Once one leads there from elsewhere, those not set up are a line each: **How** opens the commands, and closes them again.
+- **What works now.** The map in the Concepts pane shows the ways to the page of that machine, which of them work, and the commands for the others. Once one leads there from elsewhere, the others are a line each: **How** opens the commands, and closes them again.
 
 ### With Tailscale
 

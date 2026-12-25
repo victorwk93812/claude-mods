@@ -199,7 +199,7 @@ test('once SSH is seen to work it comes first, with its own port and no more of 
   expect(await m.ways()).toEqual([
     '✓ Your own computer, over SSH: working now',
     '✓ A browser on this machine: ready',
-    '○ Through your own computer to your tailnet, a phone too: not set up',
+    '○ Through your own computer to your tailnet, a phone too: not seen yet',
   ])
   expect(await m.copied('link-ssh')).toBe(signedIn('http://127.0.0.1:4760/'))
   expect(await m.has('copy-relay')).toBe(false)
@@ -344,7 +344,7 @@ test('once one way leads here from elsewhere, the others are a line each, and op
   expect(await m.ways()).toEqual([
     '✓ Any device in your tailnet, a phone too: ready',
     '✓ A browser on this machine: ready',
-    '○ Your own computer, over SSH: not set up',
+    '○ Your own computer, over SSH: not seen yet',
   ])
   expect([await folds(), await m.has('copy-ssh'), await m.has('link-ssh')]).toEqual([['how-ssh'], false, false])
   await m.ui.press({ key: 'how-ssh' })
@@ -735,6 +735,50 @@ test('lines that make no sense are passed over, and the map goes on', async ($, 
   await push({ stream: 'stdout', text: '{"ask":{"id":"mutex",' })
   await push({ stream: 'stdout', text: '"question":"why?"}}\n' })
   expect(w.told.at(-1)).toMatchObject({ state: 'saved' })
+})
+
+test('a line for a way that does not work says how it stands, as in full', async ($, on) => {
+  const m = await mapped($, on, { far: 'now', tailscale: 'none', serve: SERVE }, OVER_SSH)
+  const tailnet = async () => (await m.ways()).find((one: string) => one.includes('Any device'))
+  expect(await tailnet()).toBe('○ Any device in your tailnet, a phone too: no route yet')
+  await m.print(up({ far: 'unknown', tailscale: 'on', tailnet: SHARED }))
+  expect((await m.ways()).at(-1)).toBe("○ Your own computer, over SSH: can't tell")
+  await m.ui.unmount()
+})
+
+// What Node writes when a script of its ends with an error, in two pieces.
+const CRASH = [`node:events:505
+    throw er; // Unhandled 'error' event
+    ^
+
+Error: listen EACCES: permission de`, `nied 127.0.0.1:4747
+    at Server.listen (node:net:2648:5)
+Emitted 'error' event on Server instance at:
+    at emitErrorNT (node:net:2485:8) {
+  code: 'EACCES',
+  [cause]: TypeError: inner
+}
+
+Node.js v26.15.1
+`]
+
+test('when the server crashes, the pane names the error and not the version of Node', async ($, on) => {
+  const { settle, push } = world(on)
+  await $.session.start(start)
+  const ui = await $.ui.mount(PANE)
+  const endsWith = async (...pieces: string[]) => {
+    void $.command.run(run('map'))
+    await settle()
+    for (const text of pieces) await push({ stream: 'stderr', text })
+    await push({ exit: { code: 1, signal: null } })
+    const said = (await ui.findAll({ type: 'Text' })).map((one: { text: string }) => one.text)
+    return said.find((one: string) => one.startsWith("The map isn't running"))
+  }
+  expect(await endsWith(...CRASH)).toBe("The map isn't running: Error: listen EACCES: permission denied 127.0.0.1:4747")
+  expect(await endsWith('a.mjs:1\n  ^\n\nOdd [Error]: odd one\n    at a.mjs:1:35\n\nNode.js v26.15.1\n')).toBe("The map isn't running: Odd [Error]: odd one")
+  expect(await endsWith('plain\n(Use `node --trace-uncaught ...` to show where the exception was thrown)\n\nNode.js v26.15.1\n')).toBe("The map isn't running: plain")
+  expect(await endsWith()).toBe("The map isn't running: it stopped")
+  await ui.unmount()
 })
 
 test('when the server ends, the pane says why and can start it again', async ($, on) => {
