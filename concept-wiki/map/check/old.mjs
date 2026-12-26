@@ -51,15 +51,16 @@ export async function oldSession(state) {
   return s
 }
 
-/** A hub that answers every first line with these replies, or with nothing. */
+/** A hub that answers every first line with these replies, or with nothing. What comes after is in `later`. */
 export async function oddHub(state, ...replies) {
   const folder = join(state, 'concept-wiki')
   await mkdir(folder, { recursive: true, mode: 0o700 })
   const control = controlSocket(placesIn(folder, hostname()))
-  const s = { heard: [], close: control.close }
+  const s = { heard: [], later: [], close: control.close }
   await control.take(async socket => {
     const channel = channelOver(socket)
     s.heard.push(await channel.first(60_000))
+    channel.onLine(line => s.later.push(line))
     for (const reply of replies) channel.send(reply)
   })
   return s

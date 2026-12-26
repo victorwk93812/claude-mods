@@ -9,13 +9,44 @@ function keepKey(value) {
   key = value
   keep('key', value)
 }
-/** Takes a key out of the address, so that it stays in no history. */
+const isKey = text => /^[\w-]{43}$/.test(text)
+
+// A code from a link that works once. It is held until it is known whether this browser
+// needs it, as one with a good key leaves it for another.
+let once = ''
+// Whether a code got no key.
+let isSpent = false
+
+/** Takes a key or a code out of the address, so that it stays in no history. */
 function takeKey() {
-  const given = /^#key=(.*)$/.exec(location.hash)?.[1]
-  if (given === undefined) return false
+  const [, kind, given] = /^#(key|once)=(.*)$/.exec(location.hash) ?? []
+  if (!kind) return false
   history.replaceState(null, '', location.pathname)
-  if (/^[\w-]{43}$/.test(given)) keepKey(given)
+  if (kind === 'once') {
+    once = /^[0-9a-f]{32}$/.test(given) ? given : ''
+    isSpent = !once
+  } else if (isKey(given)) keepKey(given)
   return true
+}
+
+let spending
+/** Gets the key for the code, with one request for all that wait for it. */
+const spend = () => (spending ??= swap().finally(() => { spending = undefined }))
+async function swap() {
+  const used = once
+  let given = ''
+  try {
+    const reply = await fetch('/once', { method: 'POST', headers: { 'x-concepts-once': used } })
+    // Nobody there to hear it: it is tried again with the next look.
+    if (reply.status > 500) return
+    if (reply.ok) given = await reply.text()
+  } catch {
+    return
+  }
+  // Another link may have been opened meanwhile.
+  if (once === used) once = ''
+  isSpent = !isKey(given)
+  if (!isSpent) keepKey(given)
 }
 
 /** A request with the key. Gives { reply } when it went well, else { failed } in words. */
@@ -32,7 +63,11 @@ async function call(path, body, method = body ? 'POST' : 'GET', signal = undefin
   } catch {
     return { failed: LOST }
   }
-  if (reply.ok) return { reply }
+  if (reply.ok) {
+    once = ''
+    isSpent = false
+    return { reply }
+  }
   if (reply.status === 401) {
     // Only the key that was refused is forgotten.
     if (used === key) {
@@ -40,7 +75,7 @@ async function call(path, body, method = body ? 'POST' : 'GET', signal = undefin
       if (other !== used) key = other
       else keepKey('')
     }
-    if (!key) lock()
+    if (!key) once ? load() : lock()
     return { failed: SIGNED_OUT }
   }
   // Another session answers now, or none does.

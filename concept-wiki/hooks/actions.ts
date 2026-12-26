@@ -4,7 +4,8 @@ import type { Host } from './host'
 import * as ask from './ask'
 import { DAY, dueNodes, findNode, newNode, nodeOf, passageOf, plainTerms, schedule, slug } from './graph'
 import { changeGraph, folder, loadGraph, patchNode, readTurns, saveNote } from './store'
-import { inChat, phoneAddress } from './ways'
+import { hasLinks, inChat, nameIn, notSeen, phoneAddress, trustedInChat } from './ways'
+import type { Pass } from './ways'
 
 const stops = new Map<string, AbortController>()
 
@@ -425,8 +426,8 @@ async function settledMap(io: Host): Promise<MapInfo> {
   return mapNow
 }
 
-/** Shows the map in the pane, and gives its address without the key. */
-export async function showMap(io: Host): Promise<string> {
+/** Shows the map in the pane, looked for anew, and gives how it stands. */
+export async function showMap(io: Host): Promise<MapInfo> {
   await go(io, () => ({ view: 'map' }))
   if (isMapUp && server) {
     // Asked again even when this session is on the page: it is put first in its project,
@@ -435,11 +436,39 @@ export async function showMap(io: Host): Promise<string> {
     await server({ claim: true }).catch(() => undefined)
   } else if (isMapUp) isClaimDue = true
   else await startMap(io)
-  const now = await settledMap(io)
+  return settledMap(io)
+}
+
+/** Why there is no address to give; '' when there is one. */
+function whyNoMap(now: MapInfo): string {
   if (now.error) return `The map isn't running: ${now.error}`
   if (now.state === 'waiting') return `This project isn't on the map's page: ${now.note}`
-  if (now.state !== 'up') return 'The map is starting. Its address will be in the Concepts pane.'
-  return inChat(now, await io.isOverSsh())
+  return now.state === 'up' ? '' : 'The map is starting. Run /concepts map again in a moment.'
+}
+
+const CODE_MS = 2000
+// Who waits for a code that signs one browser in, the first to ask first.
+const codeWaiters = new Set<(code: string) => void>()
+/** Has the hub make a code for the chat, which is kept nowhere here. */
+async function passFor(io: Host, isPerson: boolean): Promise<Pass> {
+  if (!isPerson) return { without: 'stranger' }
+  const code = await new Promise<string | undefined>(resolve => {
+    codeWaiters.add(resolve)
+    io.clock.after(CODE_MS, () => {
+      codeWaiters.delete(resolve)
+      resolve(undefined)
+    })
+    void server?.({ once: true }).catch(() => undefined)
+  })
+  return code ? { code } : { without: code === '' ? 'old' : 'silent' }
+}
+
+/** Answers /concepts map in the chat. Only the person gets links that sign a browser in. */
+export async function tellMap(io: Host, isPerson: boolean): Promise<string> {
+  const now = await showMap(io)
+  const isOverSsh = await io.isOverSsh()
+  if (whyNoMap(now)) return whyNoMap(now)
+  return inChat(now, isOverSsh, hasLinks(now, isOverSsh) ? await passFor(io, isPerson) : undefined)
 }
 
 /** Goes to the map as it is, or starts it when there is none to see. */
@@ -455,11 +484,23 @@ export async function trustRelay(io: Host, address: string): Promise<void> {
   await setMap(io, { ...mapNow, isRelayMine: true })
 }
 
-/** Signs every browser out, in every session, and shows the new link. */
+/** The same from the chat, where the person types the name that they were shown. */
+export async function trustNamed(io: Host, name: string, isPerson: boolean): Promise<string> {
+  if (!isPerson) return 'Only you can say that a computer is yours: run this command yourself.'
+  const now = await showMap(io)
+  if (whyNoMap(now)) return whyNoMap(now)
+  const { relay } = now
+  if (!relay || nameIn(relay) !== nameIn(name)) return notSeen(now)
+  await trustRelay(io, relay)
+  return trustedInChat(now, relay, await passFor(io, isPerson))
+}
+
+/** Signs every browser out, in every session, and shows the new link in the pane. */
 export async function resetMap(io: Host): Promise<string> {
   const made = await io.process.run(['node', `${io.root}/map/reset.mjs`])
   if (made.exitCode !== 0) return `No new key was made: ${reasonIn(made.stderr)}`
-  return `Every browser is signed out.\n${await showMap(io)}`
+  const next = whyNoMap(await showMap(io)) || 'For a new link, run /concepts map.'
+  return `Every browser is signed out, and no link from before works any more.\n${next}`
 }
 
 /** What a person runs to keep the page up with no session open. Nothing is run here. */
@@ -523,6 +564,11 @@ const oneOf = <const T extends readonly [string, ...string[]]>(known: T, value: 
 /** Acts on one line from the map's server, none of it taken on trust. */
 async function hear(io: Host, line: string, tell: Tell): Promise<void> {
   const said = fieldsOf(JSON.parse(line))
+  if ('once' in said) {
+    const [first] = codeWaiters
+    if (first) codeWaiters.delete(first)
+    first?.(/^[0-9a-f]{32,128}$/.test(str(said.once)) ? str(said.once) : '')
+  }
   if (said.address === null) await setMap(io, { state: 'waiting', note: str(said.note) })
   const at = fieldsOf(said.address)
   if (str(at.local)) {

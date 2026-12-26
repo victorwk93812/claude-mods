@@ -124,7 +124,8 @@ try { document.documentElement.dataset.theme = localStorage.getItem('concepts-th
   <div>
     <svg class="mark-of" aria-hidden="true"><use href="#s-mark"/></svg>
     <h1>This browser isn't signed in</h1>
-    <p>Run <code>/concepts map</code> in Claude Code, and open the sign-in link from its Concepts pane here. Once is enough: the key then stays in this browser.</p>
+    <p id="unsigned">Run <code>/concepts map</code> in Claude Code, and open its sign-in link in this browser. Once is enough: the key then stays here.</p>
+    <p id="spent" role="status" hidden>That sign-in link doesn't work any more. Each one works once, and for 10 minutes at most. Run <code>/concepts map</code> in Claude Code for a new one, and open it in this browser.</p>
   </div>
 </div>
 

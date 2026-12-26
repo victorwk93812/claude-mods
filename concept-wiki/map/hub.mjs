@@ -5,15 +5,18 @@
 //   { join: { protocol, version, folder, run, since, front, can } }
 // where `run` names the session, `since` is when it started and `front` when it last
 // ran /concepts map. `can` lists what it does besides answering, and a version that
-// does nothing else leaves it out. It is answered { joined: { protocol, version, isService } }, or
-// { refused: { protocol, version, isService } }. From then on the hub says
+// does nothing else leaves it out. It is answered { joined: { protocol, version, isService, can } },
+// where `can` is the same of the hub, or { refused: { protocol, version, isService } }. From
+// then on the hub says
 //   { address: { ..., key } }                what address.mjs says of it
 //   { open: id }  { ask: { id, question } }  { make: { job, title, quote, question, parent } }
 //   { stop: id }  { unclear: { id, isUnclear } }   only to one that can
 //   { heard: true }                          at once, to { front }
+//   { once: code }                           to { once }: it signs one browser in (codes.mjs)
 //   { yield: true }                          the service takes over: leave it time to
 // and the member
 //   { front: time }  { id, state, reason, text }  { made: { job, id, isAsking, reason } }
+//   { once: true }                           only to a hub that can: others say nothing
 //
 // Two more first lines get one answer:
 //   { release: true, service: true }  from the service: { released: true }, or
@@ -23,9 +26,10 @@
 // Version 0.3.0 says { release: true } alone, and closes on any line it doesn't know.
 import { openDoors } from './address.mjs'
 import { channelOver } from './channel.mjs'
+import { oneTimeCodes } from './codes.mjs'
 import { ensureKey } from './key.mjs'
 import { gather } from './members.mjs'
-import { PROTOCOL, version } from './version.mjs'
+import { HUB_ABLE, PROTOCOL, version } from './version.mjs'
 import { webHandler } from './web.mjs'
 
 const UPKEEP_MS = 2000
@@ -43,14 +47,17 @@ export function makeHub({ wanted, control, path, noSocket = '', portNote = '', p
   let timer
   let isClosed = false
 
+  const codes = oneTimeCodes()
   const members = gather({
     // Closed, the list is another hub's to write.
     onSeen: folder => isClosed || projects.note([folder], true).catch(() => undefined),
     onFront: () => announce(),
+    // Just after a reset the key held here is still the last one.
+    makeCode: async () => codes.make(await ensureKey()),
   })
   const doors = openDoors({
     wanted, path, noSocket, portNote,
-    handler: webHandler({ projects, members, isKnown: request => doors.knows(request) }),
+    handler: webHandler({ projects, members, codes, isKnown: request => doors.knows(request) }),
     onChange: now => {
       address = now
       tell()
@@ -92,7 +99,7 @@ export function makeHub({ wanted, control, path, noSocket = '', portNote = '', p
     }
     if (!members.add(channel, join)) return channel.close()
     channel.trust()
-    channel.send({ joined: me })
+    channel.send({ joined: { ...me, can: HUB_ABLE } })
     if (address) channel.send({ address: { ...address, key } })
   }
 
@@ -130,6 +137,7 @@ export function makeHub({ wanted, control, path, noSocket = '', portNote = '', p
     close() {
       isClosed = true
       clearTimeout(timer)
+      codes.clear()
       doors.close()
       members.close()
       control?.close()

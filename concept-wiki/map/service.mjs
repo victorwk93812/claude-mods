@@ -182,7 +182,7 @@ async function install(port) {
   }
   print(
     hub?.isService && hub.version === version
-      ? `It is running, at ${hub.local || `http://127.0.0.1:${port}/`}. The sign-in link is in the Concepts pane, after /concepts map.`
+      ? `It is running, at ${hub.local || `http://127.0.0.1:${port}/`}. For a sign-in link, run /concepts map in Claude Code.`
       : `It doesn't answer yet. See: systemctl --user status ${UNIT}`,
   )
   print(`To keep it up while you are logged out: loginctl enable-linger\nTo undo all this: ${inShell(process.execPath)} ${inShell(join(home, 'map', 'service.mjs'))} uninstall`)

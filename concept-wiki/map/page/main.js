@@ -44,6 +44,8 @@ for (const [id, view] of [['asMap', 'map'], ['asOutline', 'outline']]) {
 /** Without a key nothing of a project stays on the page, or in this browser. */
 function lock() {
   $('gate').hidden = false
+  $('spent').hidden = !isSpent
+  $('unsigned').hidden = isSpent
   if (location.hash) history.replaceState(null, '', location.pathname)
   move('')
   if ($('finder').open) $('finder').close()
@@ -76,6 +78,10 @@ function move(to) {
 async function load() {
   const turn = ++loads
   key ||= storedKey()
+  if (!key && once) {
+    await spend()
+    if (turn !== loads) return
+  }
   if (!key) return lock()
   const to = route().place
   if (to !== place) move(to)

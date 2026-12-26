@@ -10,6 +10,8 @@ import { page } from './page.mjs'
 const [, script] = /<script nonce="__NONCE__">([\s\S]*?)<\/script>/g.exec(page.slice(page.indexOf('<div id="gate"')))
 const KEY = 'k'.repeat(43)
 const LINK = `#key=${KEY}`
+const CODE = '0123456789abcdef'.repeat(2)
+const ONCE = `#once=${CODE}`
 
 const node = (id, more) => ({
   id, title: id, aliases: [], parent: '', related: [], summary: `about ${id}`, quote: '', open: [], isUnclear: false,
@@ -68,11 +70,17 @@ async function open({ hash = `#${FIRST}`, key = '', isPhone = false, isMoving = 
     },
   }
   const calls = []
-  const p = { ids, store, tab, timers, history, location, document, calls, key: KEY, data: graph(), other: graph({ run: 'run-2', place: SECOND, project: 'second' }), list: [listed()], chat: { version: 'v1', turns: [], state: '', reason: '', partial: '' }, answers: {}, isGone: false, lines: null }
+  const p = { ids, store, tab, timers, history, location, document, calls, key: KEY, data: graph(), other: graph({ run: 'run-2', place: SECOND, project: 'second' }), list: [listed()], chat: { version: 'v1', turns: [], state: '', reason: '', partial: '' }, answers: {}, codes: [CODE], isGone: false, lines: null }
   const fetch = async (path, { method, headers, body, signal }) => {
     calls.push({ path, method, headers, body: body && JSON.parse(body) })
     if (p.isGone) throw new TypeError('no server')
     const reply = (status, value) => ({ status, ok: status < 300, text: async () => (typeof value === 'string' ? value : JSON.stringify(value)), json: async () => structuredClone(value) })
+    if (path === '/once') {
+      await p.hold
+      if (p.down) return reply(p.down, 'Bad gateway')
+      const at = p.codes.indexOf(headers['x-concepts-once'])
+      return at < 0 ? reply(401, 'no such code') : reply(200, (p.codes.splice(at, 1), p.key))
+    }
     if (headers['x-concepts-token'] !== p.key) return reply(401, 'not signed in')
     if (path === '/projects') return reply(200, { projects: p.list })
     const [, route, place] = /^(\/\w+)\?place=([^&]*)/.exec(path)
@@ -159,6 +167,76 @@ test('the key goes from the link to the browser, and out of the address at once'
   assert.ok(!p.calls.some(one => one.path.includes(KEY)))
   assert.equal(p.rows()[0][0], 'first')
   assert.equal(p.ids.gate.hidden, true)
+})
+
+const gateOf = p => ['gate', 'unsigned', 'spent'].filter(id => !p.ids[id].hidden)
+
+test('a link that works once signs in with one request, and is out of the address at once', async () => {
+  const p = await open({ hash: ONCE })
+  assert.deepEqual(p.calls.map(one => [one.method, one.path]), [['POST', '/once'], ['GET', '/projects']])
+  assert.deepEqual(p.calls[0].headers, { 'x-concepts-once': CODE })
+  assert.deepEqual(p.history.entries, [''])
+  assert.equal(p.store.get('concepts-key'), KEY)
+  assert.deepEqual([p.rows()[0][0], p.ids.gate.hidden], ['first', true])
+  // Opened again it is not even looked at, as this browser is signed in.
+  p.codes = [CODE]
+  await p.go(ONCE)
+  await p.look()
+  assert.deepEqual([p.sent('/once').length, p.codes.length, p.store.get('concepts-key'), p.ids.gate.hidden], [1, 1, KEY, true])
+  assert.ok(!p.history.entries.includes(ONCE))
+})
+
+test('a code that no longer counts says so at the gate, and signs nobody out', async () => {
+  for (const hash of [`#once=${'f'.repeat(32)}`, '#once=', '#once=0123', `${ONCE}%0A`]) {
+    const p = await open({ hash })
+    assert.deepEqual(gateOf(p), ['gate', 'spent'], hash)
+    assert.deepEqual([p.history.entries, p.store.has('concepts-key')], [[''], false])
+    // Said for as long as there is no key, and not asked again.
+    const { length } = p.calls
+    await p.look()
+    assert.deepEqual([gateOf(p), p.calls.length], [['gate', 'spent'], length])
+    await p.go(ONCE)
+    assert.deepEqual([p.ids.gate.hidden, p.store.get('concepts-key')], [true, KEY])
+
+    const q = await open({ hash, key: KEY })
+    await q.look()
+    assert.deepEqual([q.sent('/once').length, q.store.get('concepts-key'), q.ids.gate.hidden, q.rows()[0][0]], [0, KEY, true, 'first'])
+    // Signed out later on, it is not the link's doing.
+    q.key = 'n'.repeat(43)
+    await q.look()
+    assert.deepEqual(gateOf(q), ['gate', 'unsigned'])
+  }
+})
+
+test('a browser whose key is no longer good uses the code, whatever it was showing', async () => {
+  const p = await open({ hash: ONCE, key: 'o'.repeat(43) })
+  assert.deepEqual(p.calls.map(one => one.path), ['/projects', '/once', '/projects'])
+  assert.deepEqual([p.store.get('concepts-key'), p.ids.gate.hidden, p.rows()[0][0]], [KEY, true, 'first'])
+})
+
+test('a code is sent once however often the page looks, and kept while nobody hears it', async () => {
+  let go
+  const p = await open()
+  p.hold = new Promise(resolve => { go = resolve })
+  await p.go(ONCE)
+  await p.look()
+  await p.look()
+  assert.equal(p.sent('/once').length, 1)
+  go()
+  await p.settle()
+  assert.deepEqual([p.sent('/once').length, p.ids.gate.hidden, p.store.get('concepts-key')], [1, true, KEY])
+
+  const q = await open()
+  q.isGone = true
+  await q.go(ONCE)
+  assert.deepEqual(gateOf(q), ['gate', 'unsigned'])
+  q.isGone = false
+  q.down = 502
+  await q.look()
+  assert.deepEqual([gateOf(q), q.codes.length], [['gate', 'unsigned'], 1])
+  q.down = 0
+  await q.look()
+  assert.deepEqual([q.ids.gate.hidden, q.store.get('concepts-key')], [true, KEY])
 })
 
 test('without a key the page asks for nothing and says how to get one', async () => {

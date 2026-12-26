@@ -15,9 +15,10 @@ const isUnderWay = ask => ask?.state === 'asked' || ask?.state === 'answering'
 
 /**
  * `onSeen` hears of a project's folder when a session joins and when it leaves,
- * `onFront` when `/concepts map` is run in one.
+ * `onFront` when `/concepts map` is run in one. `makeCode` resolves to a code that signs
+ * a browser in, for the one session that asks.
  */
-export function gather({ onSeen, onFront }) {
+export function gather({ onSeen, onFront, makeCode }) {
   const members = new Set()
   // How the last question asked in a concept is going: by place, then by id.
   const asks = new Map()
@@ -78,6 +79,7 @@ export function gather({ onSeen, onFront }) {
       members.add(member)
       channel.onClose(() => leave(member))
       channel.onLine(said => {
+        if (said.once === true) return makeCode().then(once => channel.send({ once }), () => undefined)
         if (!('front' in said)) return hear(member, said)
         member.front = number(said.front)
         channel.send({ heard: true })

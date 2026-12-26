@@ -67,6 +67,11 @@ test('what a hub of version 0.4.0 leaves out of the address is filled in, or cal
   assert.equal(address.remote, 'http://127.0.0.1:4748/')
   const { address: next } = await one.heard(said => said.address)
   assert.deepEqual([next.tailscale, next.config, next.ssh], ['on', undefined, said.ssh])
+  // It makes no codes, and isn't asked for one.
+  const from = Date.now()
+  assert.equal(await one.once(), '')
+  assert.ok(Date.now() - from < 500)
+  assert.deepEqual(hub.later, [])
   one.child.kill()
   await ends(one.child.pid)
   hub.close()
