@@ -11,8 +11,10 @@
 //   { make: { job, title, quote, question, parent } }
 //   { stop: id }                                    end the answer that is being written
 //   { unclear: { id, isUnclear } }
+//   { once: code }                                  signs one browser in; '' from a hub too old for it
 // and reads:
 //   { claim: true }                                 /concepts map was run
+//   { once: true }                                  the chat is to have a sign-in link
 //   { id, state, reason, text }                     how an answer is going
 //   { made: { job, id, isAsking, reason } }
 import { randomBytes } from 'node:crypto'
@@ -34,6 +36,7 @@ const seat = takeSeat({
   onOrder({ open, ask, make, stop, unclear }) {
     if (open || ask || make || stop || unclear) say({ open, ask, make, stop, unclear })
   },
+  onOnce: once => say({ once }),
   onFailure(error) {
     console.error(error.message)
     process.exit(1)
@@ -46,6 +49,7 @@ orders.on('line', line => {
   try {
     const said = JSON.parse(line)
     if (said.claim === true) seat.settle(true)
+    else if (said.once === true) seat.once()
     else seat.report(said)
   } catch {
     // Not a line this server knows.

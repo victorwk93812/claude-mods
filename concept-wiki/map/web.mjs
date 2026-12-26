@@ -54,8 +54,11 @@ const roomIn = response =>
 
 const SAFE = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff' }
 
-/** `isKnown` tells requests to a name that this map is reached by from all others. */
-export function webHandler({ projects, members, isKnown }) {
+/**
+ * `isKnown` tells requests to a name that this map is reached by from all others, and
+ * `codes` (codes.mjs) are what a browser can get the key for.
+ */
+export function webHandler({ projects, members, codes, isKnown }) {
   async function list() {
     const kept = await projects.all()
     // With no concepts yet a project is here while its session is, so that it can get the first.
@@ -136,9 +139,13 @@ export function webHandler({ projects, members, isKnown }) {
     if (route === 'GET /icon.svg') return reply(200, icon, 'image/svg+xml')
     if (route === 'GET /manifest.webmanifest') return reply(200, manifest, 'application/manifest+json')
 
-    // A header another site can't set without asking, which nothing here allows.
-    // The key is read each time, so a new one counts at once.
-    if (!isSame(request.headers['x-concepts-token'], await readKey())) return reply(401, 'not signed in')
+    // A code and the key come in a header, which another site can't set without asking, and
+    // nothing here allows that. The key is read each time, so a new one counts at once.
+    const key = await readKey()
+    if (route === 'POST /once') {
+      return codes.spend(request.headers['x-concepts-once'], key) ? reply(200, key) : reply(401, 'no such code')
+    }
+    if (!isSame(request.headers['x-concepts-token'], key)) return reply(401, 'not signed in')
     if (route === 'GET /projects') return json({ projects: await list() })
 
     if (!['GET /data', 'GET /chat', 'GET /stream', 'POST /open', 'POST /ask', 'POST /new', 'POST /hide', 'POST /stop', 'POST /unclear'].includes(route)) {

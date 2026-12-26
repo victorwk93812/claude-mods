@@ -165,11 +165,12 @@ export function browser({ at, key, place, run }) {
 
 /**
  * A session's server, as the mod runs it. `state` holds the key, `fake` what Tailscale
- * says, `code` the folder of another version's files.
+ * says, `code` the folder of another version's files. SIGUSR2 puts its clock on by 10 minutes.
  */
 export async function serve({ dir = folder, port, state = join(top, `s${count++}`), fake = join(top, `fake-${count++}`), machine = hostname(), isWaiting = false, isWrapped = false, isRacing = false, code = mapFolder } = {}) {
   port ??= await freePort()
-  const naming = `import os from 'node:os'; import { syncBuiltinESMExports } from 'node:module'; os.hostname = () => ${JSON.stringify(machine)}; syncBuiltinESMExports()`
+  const naming = `import os from 'node:os'; import { syncBuiltinESMExports } from 'node:module'; os.hostname = () => ${JSON.stringify(machine)}; syncBuiltinESMExports()
+    const now = Date.now; let past = 0; Date.now = () => now() + past; process.on('SIGUSR2', () => { past += 10 * 60_000 })`
   const argv = [process.execPath, '--import', `data:text/javascript,${encodeURIComponent(naming)}`, join(code, 'server.mjs'), dir, String(port), ...(isWaiting ? ['--wait'] : [])]
   const env = envFor({ state, fake })
   // Wrapped, the server's parent is a shell that can die without it.
@@ -201,8 +202,13 @@ export async function serve({ dir = folder, port, state = join(top, `s${count++}
     child, said, heard, port, state, fake, errors: () => errors,
     socket: socketIn(state, machine),
     tell: value => child.stdin.write(`${JSON.stringify(value)}\n`),
+    /** A code that signs one browser in, as /concepts map has it made. */
+    once: async () => {
+      s.tell({ once: true })
+      return (await heard(one => 'once' in one)).once
+    },
     /** Whether anything was asked of this session. */
-    orders: () => said.filter(one => !('address' in one)),
+    orders: () => said.filter(one => !('address' in one || 'once' in one)),
   }
   if (isRacing) return s
   const { address } = await heard(one => 'address' in one)

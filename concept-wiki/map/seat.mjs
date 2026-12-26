@@ -33,10 +33,10 @@ const NOTES = {
 /**
  * `onAddress` hears the hub's address, this `machine`'s name and, as `service`, whether
  * the hub is the service: 'off', 'on', or 'other' for one of another version.
- * `onWaiting` hears why this session is on no page, and `onOrder` what the page asks
- * of it.
+ * `onWaiting` hears why this session is on no page, `onOrder` what the page asks of it,
+ * and `onOnce` the code that `once` asks for.
  */
-export function takeSeat({ wanted, folder, run, onAddress, onWaiting, onOrder, onFailure }) {
+export function takeSeat({ wanted, folder, run, onAddress, onWaiting, onOrder, onOnce, onFailure }) {
   const places = placesIn(stateFolder, hostname())
   const control = controlSocket(places)
   const since = Date.now()
@@ -46,6 +46,8 @@ export function takeSeat({ wanted, folder, run, onAddress, onWaiting, onOrder, o
   let isAlone = false
   // To the hub, in this process or another.
   let link
+  // Whether that hub makes codes. One of version 0.5.0 or before says nothing when it is asked.
+  let isMaker = false
   let noSocket = places.why
   let refusal
   let mayTakeAt = 0
@@ -76,9 +78,10 @@ export function takeSeat({ wanted, folder, run, onAddress, onWaiting, onOrder, o
       ? address
       : { ...address, ...(!address.sshNote && overSsh(places.browser, farPort(wanted))), far: 'unknown', tailscale: address.tailnet ? 'on' : 'unknown' }
 
-  function enter(channel, { version: other, isService }) {
+  function enter(channel, { version: other, isService, can }) {
     const service = !isService ? 'off' : other === version ? 'on' : 'other'
     link = channel
+    isMaker = Array.isArray(can) && can.includes('once')
     waiting = undefined
     channel.onClose(() => {
       if (link !== channel) return
@@ -92,6 +95,7 @@ export function takeSeat({ wanted, folder, run, onAddress, onWaiting, onOrder, o
     channel.onLine(said => {
       if (said.yield === true) mayTakeAt = Date.now() + YIELD_MS
       else if (said.heard === true) heard(true)
+      else if (typeof said.once === 'string') onOnce(said.once)
       else if (said.address) onAddress({ ...inFull(said.address), machine: hostname(), service })
       else onOrder(said)
     })
@@ -218,6 +222,13 @@ export function takeSeat({ wanted, folder, run, onAddress, onWaiting, onOrder, o
   return {
     /** With `isAsked` it is put first in its project, and a session of version 0.3.0 has to make way. */
     settle: isAsked => inTurn(() => settle(isAsked)),
+
+    /** Asks the hub for a code that signs one browser in. One that makes none counts as saying ''. */
+    once: () =>
+      inTurn(() => {
+        if (isMaker) link?.send({ once: true })
+        else if (link) onOnce('')
+      }),
 
     /** Tells the hub how an answer or a new concept goes. */
     report(said) {
