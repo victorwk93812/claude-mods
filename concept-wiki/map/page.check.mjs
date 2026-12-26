@@ -58,7 +58,7 @@ async function open({ hash = `#${FIRST}`, key = '', isPhone = false, isMoving = 
   let clock = 1000
   let frames = []
   if (key) store.set('concepts-key', key)
-  const history = { entries: [hash], replaceState: (_, __, path) => { assert.equal(path, '/'); history.entries[history.entries.length - 1] = '' } }
+  const history = { entries: [hash], replaceState: (_, __, path) => { assert.match(path, /^(\/|#[\w-]{16})$/); history.entries[history.entries.length - 1] = path === '/' ? '' : path } }
   const location = {
     pathname: '/',
     get hash() { return history.entries.at(-1) },
@@ -688,6 +688,7 @@ test('what a session cannot do is not offered: one of 0.4.0 says nothing of it',
   p.chat = { ...p.chat, can: ['stop', 'unclear'] }
   await p.look()
   assert.deepEqual([p.ids.stop.hidden, p.ids.unclear.hidden, p.ids.send.hidden], [false, false, true])
+  assert.equal(p.ids.remove.hidden, true)
   p.ids.stop.on.click()
   p.ids.unclear.on.click()
   await p.settle()
@@ -699,6 +700,93 @@ test('what a session cannot do is not offered: one of 0.4.0 says nothing of it',
   await p.look()
   assert.deepEqual([p.ids.stop.hidden, p.ids.unclear.hidden], [true, true])
   assert.match(p.ids.counts.textContent, /^Still unclear/)
+})
+
+const CAN = ['stop', 'unclear', 'remove']
+const without = id => graph({ can: CAN, nodes: graph().nodes.filter(one => one.id !== id) })
+/** A page open on a concept that it can delete. */
+async function deleting() {
+  const p = await open({ key: KEY })
+  p.data = graph({ can: CAN })
+  p.data.nodes[0].questions = 2
+  p.chat = { ...p.chat, can: CAN }
+  await p.look()
+  await p.read('mutex')
+  p.answers['/remove'] = [200, { stamp: 1234 }]
+  return p
+}
+
+test('Delete asks once, and Undo puts the concept back and opens it', async () => {
+  const p = await deleting()
+  assert.equal(p.ids.remove.hidden, false)
+  p.ids.remove.on.click()
+  assert.deepEqual([p.ids.sure.open, p.document.activeElement, p.sent('/remove').length], [true, p.ids.keepIt, 0])
+  assert.equal(p.ids.sureTitle.textContent, 'Delete mutex?')
+  assert.equal(p.ids.sureText.textContent, 'Its 2 questions and their answers go with it. The concept under it stays.')
+  // Neither Esc nor the finder gets to the page beneath.
+  p.press('keepIt', 'Escape')
+  p.press('keepIt', '/')
+  assert.deepEqual([p.location.hash, !!p.ids.finder.open], [`#${FIRST}/mutex`, false])
+  p.ids.keepIt.on.click()
+  assert.deepEqual([p.ids.sure.open, p.ids.chat.hidden], [false, false])
+
+  p.ids.remove.on.click()
+  p.ids.removeIt.on.click()
+  p.ids.removeIt.on.click()
+  p.data = without('mutex')
+  await p.settle()
+  assert.deepEqual(p.sent('/remove').map(one => [one.path, one.method, one.headers['x-concepts-run']]), [[`/remove?place=${FIRST}&id=mutex`, 'POST', 'run-1']])
+  assert.deepEqual([p.ids.sure.open, p.ids.chat.hidden, p.location.hash, p.ids.removed.hidden, p.ids.removedText.textContent], [false, true, `#${FIRST}`, false, 'Deleted mutex'])
+  assert.equal(p.document.activeElement, p.ids.undo)
+  assert.ok(!p.history.entries.includes(`#${FIRST}/mutex`))
+  await p.look()
+  assert.equal(p.ids.said.textContent, '')
+
+  // Refused, it says why, and can be tried again.
+  p.answers['/restore'] = [503, 'There is a new concept called mutex.']
+  p.ids.undo.on.click()
+  await p.settle()
+  assert.deepEqual([p.ids.removed.hidden, p.ids.removedText.textContent], [false, 'There is a new concept called mutex.'])
+  p.answers['/restore'] = [204, '']
+  p.data = graph({ can: CAN })
+  p.ids.undo.on.click()
+  await p.settle()
+  assert.deepEqual(p.sent('/restore').at(-1).body, { stamp: 1234 })
+  assert.deepEqual([p.ids.removed.hidden, p.location.hash, p.ids.title.textContent], [true, `#${FIRST}/mutex`, 'mutex'])
+})
+
+test('a deletion that is refused says so in its place, and one is offered to nobody else', async () => {
+  const p = await deleting()
+  p.answers['/remove'] = [503, 'the concept index stayed busy']
+  p.ids.remove.on.click()
+  p.ids.removeIt.on.click()
+  await p.settle()
+  assert.deepEqual([p.ids.sure.open, p.ids.sureState.textContent, p.ids.removeIt.disabled, p.ids.chat.hidden], [true, 'the concept index stayed busy', false, false])
+  // Offline there is none, nor in another project what undoes the last one.
+  p.ids.keepIt.on.click()
+  p.answers['/remove'] = [200, { stamp: 5 }]
+  p.ids.remove.on.click()
+  p.ids.removeIt.on.click()
+  p.data = without('mutex')
+  await p.settle()
+  assert.equal(p.ids.removed.hidden, false)
+  await p.go(SECOND)
+  assert.deepEqual([p.ids.removed.hidden, p.ids.removedText.textContent], [true, ''])
+  p.data = graph({ run: '', can: [] })
+  p.chat = { ...p.chat, can: [] }
+  await p.read('sem')
+  assert.equal(p.ids.remove.hidden, true)
+})
+
+test('a concept that is deleted elsewhere is closed, and said to be', async () => {
+  const p = await deleting()
+  p.ids.remove.on.click()
+  p.data = without('mutex')
+  await p.look()
+  assert.deepEqual([p.ids.chat.hidden, p.ids.sure.open, p.location.hash, p.ids.said.textContent, p.ids.removed.hidden], [true, false, `#${FIRST}`, 'mutex was deleted.', true])
+  // A bookmark of it leads to its project.
+  await p.read('mutex')
+  assert.deepEqual([p.ids.chat.hidden, p.ids.project.textContent], [true, 'first'])
 })
 
 test('a page whose hub is gone says so once, and goes on when it is back', async () => {

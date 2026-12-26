@@ -172,6 +172,16 @@ input:focus, textarea:focus { outline: none; border-color: var(--teal); }
 body.is-reading { --covered: var(--panel); }
 
 .is-empty #said { opacity: 0; }
+#removed {
+  position: fixed; z-index: 2; bottom: 52px; left: calc((100vw - var(--covered, 0px)) / 2); translate: -50%; width: max-content; max-width: min(26rem, calc(100vw - 32px));
+  display: flex; align-items: center; gap: var(--s1); padding: 5px 5px 5px var(--s4); border-radius: var(--rounder); background: var(--sheet); font-size: var(--t2); box-shadow: var(--high), 0 0 0 1px var(--line);
+  animation: appear var(--quick) var(--ease);
+}
+#removedText { margin-right: var(--s2); }
+#removed #undo { color: var(--teal); }
+#dismiss { width: 34px; padding: 0; }
+/* It says more, and stands in the same place. */
+body:has(#removed:not([hidden])) #said { display: none; }
 /* The panel says it already. */
 .is-offline.is-reading #said { display: none; }
 
@@ -232,6 +242,8 @@ a.concept:hover { text-decoration: underline; text-decoration-thickness: 1px; }
 #unclear { position: relative; }
 #unclear::before { content: ''; width: 9px; height: 9px; border-radius: 50%; border: 2px solid currentColor; }
 #unclear[aria-pressed=true] { color: var(--amber); border-color: currentColor; }
+/* Far from what is pressed often. */
+#remove { position: relative; min-height: 28px; margin-left: auto; margin-right: -10px; padding: 0 10px; font-size: var(--t1); font-weight: 500; }
 #open { margin-top: var(--s2); color: var(--amber); font-size: var(--t2); }
 #passage { margin-top: var(--s5); }
 #passage figcaption, #near dt { color: var(--soft); font-size: var(--t1); }
@@ -335,6 +347,14 @@ dialog::backdrop { background: oklch(.2 .01 200 / .32); }
 #new label { display: block; margin-bottom: var(--s4); color: var(--soft); font-size: var(--t2); }
 #new :is(input, textarea) { display: block; margin-top: var(--s1); color: var(--ink); }
 #new .row { display: flex; gap: var(--s2); justify-content: flex-end; }
+#sure { width: min(420px, calc(100vw - 24px)); padding: var(--s5); }
+#sure h2 { font-size: var(--t5); }
+#sure p { margin-top: var(--s2); color: var(--soft); }
+#sure #sureState { color: var(--amber); font-size: var(--t2); }
+#sureState:empty { display: none; }
+#sure .row { display: flex; gap: var(--s2); justify-content: flex-end; margin-top: var(--s5); }
+#removeIt { color: var(--sheet); background: var(--ink); border-color: transparent; }
+#removeIt:hover:not(:disabled) { background: color-mix(in oklch, var(--ink) 86%, var(--sheet)); }
 #newState { margin-bottom: var(--s3); color: var(--amber); font-size: var(--t2); }
 #newState:empty { display: none; }
 #gate { position: fixed; inset: 0; z-index: 5; display: grid; place-content: center; padding: var(--s5); background: var(--paper); }
@@ -362,10 +382,12 @@ dialog::backdrop { background: oklch(.2 .01 200 / .32); }
   #grip, #wide, #keys { display: none; }
   #bar { padding: 0 var(--s1); }
   .page { padding: var(--s1) var(--s4) var(--s6); }
+  /* Across from the mark, with the rest under both. */
+  #counts { order: 1; }
   #foot { padding: 0 var(--s2) max(var(--s2), env(safe-area-inset-bottom)); }
-  #said { bottom: calc(70px + env(safe-area-inset-bottom)); }
+  #said, #removed { bottom: calc(70px + env(safe-area-inset-bottom)); }
   body.is-reading { --covered: 0px; }
-  body.is-reading #said { display: none; }
+  body.is-reading :is(#said, #removed) { display: none; }
   #projects .state { grid-column: 1; grid-row: auto; }
   #outline { padding: var(--s2) var(--s2) var(--s5); }
   #outline ul ul { margin-left: 10px; padding-left: 6px; }
@@ -373,13 +395,13 @@ dialog::backdrop { background: oklch(.2 .01 200 / .32); }
   #new { padding: var(--s4); }
 }
 @media (pointer: coarse) {
-  button:not(.term, .copy, #unclear), #views button, #ask button, #outline .fold { min-height: 44px; }
+  button:not(.term, .copy, #unclear, #remove), #views button, #ask button, #outline .fold { min-height: 44px; }
   /* Small to look at, and as large to a finger as the others. */
-  #unclear { min-height: 32px; }
-  #unclear::after { content: ''; position: absolute; inset: -7px 0; }
+  #unclear, #remove { min-height: 32px; }
+  :is(#unclear, #remove)::after { content: ''; position: absolute; inset: -7px 0; }
   .copy, .code-head .copy, .tools button { min-height: 40px; }
   #question { min-height: 44px; padding: 10px 9px; }
-  #zoom button, #wide, .theme { width: 44px; }
+  #zoom button, #wide, #dismiss, .theme { width: 44px; }
   .theme { padding: 0; }
   a.concept { display: inline-flex; align-items: center; min-height: 44px; }
   #near dd { gap: 0 var(--s5); }

@@ -71,6 +71,7 @@ function move(to) {
   $('list').hidden = to !== ''
   $('top').hidden = $('stage').hidden = to === ''
   closeNew()
+  dropRemoved()
   showView()
   showChat()
 }
@@ -141,9 +142,14 @@ function drawProject(raw) {
     return
   }
   last = drawnNow
+  const gone = nodes.get(shown)?.data
   nodes = new Map(now.nodes.map(data => [data.id, { data, x: nodes.get(data.id)?.x, y: nodes.get(data.id)?.y }]))
   showView()
-  showChat()
+  if (gone && !nodes.has(gone.id) && route().id === gone.id) {
+    leaveConcept()
+    // Not by this page, which says it with a way back.
+    if (!isRemoving) say(`${gone.title} was deleted.`, true)
+  } else showChat()
 }
 
 $('home').addEventListener('click', () => { location.hash = '' })
@@ -161,7 +167,7 @@ addEventListener('keydown', e => {
     if (!$('gate').hidden) return
     e.preventDefault()
     openFind()
-  } else if (e.key === 'Escape' && shown && !$('finder').open && !$('new').open) {
+  } else if (e.key === 'Escape' && shown && !$('finder').open && !$('new').open && !$('sure').open) {
     if (isTyping) e.target.blur()
     else location.hash = place
   }

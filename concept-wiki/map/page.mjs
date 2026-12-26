@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 // and this side use as well. The `.js` ones are parts of the page alone, in one scope.
 const SCRIPTS = [
   'code.mjs', 'text.mjs', 'page/write.mjs', 'page/arrange.mjs',
-  'page/base.js', 'page/wire.js', 'page/list.js', 'page/map.js', 'page/outline.js', 'page/chat.js', 'page/find.js', 'page/main.js',
+  'page/base.js', 'page/wire.js', 'page/list.js', 'page/map.js', 'page/outline.js', 'page/chat.js', 'page/remove.js', 'page/find.js', 'page/main.js',
 ]
 
 const beside = name => readFile(new URL(name, import.meta.url), 'utf8')

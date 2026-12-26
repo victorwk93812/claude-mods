@@ -88,6 +88,7 @@ function drawFacts() {
   if (!data) return
   const canMark = !!run && can.includes('unclear')
   $('unclear').hidden = !canMark
+  $('remove').hidden = !run || !can.includes('remove')
   $('unclear').setAttribute('aria-pressed', data.isUnclear)
   const facts = [!canMark && data.isUnclear && ['Still unclear', 'is-unclear'], isDue(data) && ['Due for review', 'is-due'], [factsOf(data)]].filter(Boolean)
   const now = facts.flat().join('|')
@@ -169,6 +170,7 @@ function showChat() {
 }
 
 function closeChat() {
+  closeSure()
   chat = sent = null
   asked++
   clearTimeout(waiting)
@@ -186,6 +188,12 @@ function closeChat() {
   showLatest()
 }
 
+/** Goes from a concept that was deleted to its project. The browser's Back doesn't lead to it again. */
+function leaveConcept() {
+  history.replaceState(null, '', `#${place}`)
+  showChat()
+}
+
 /** Leaves a message standing for a while before the next look. */
 function pause() {
   asked++
@@ -199,11 +207,13 @@ async function loadChat() {
   clearTimeout(waiting)
   const id = shown, turn = ++asked
   if (!id) return
-  const { reply, failed } = await call(`/chat?place=${place}&id=${encodeURIComponent(id)}&have=${chat?.version ?? ''}`)
+  const { reply, failed, status } = await call(`/chat?place=${place}&id=${encodeURIComponent(id)}&have=${chat?.version ?? ''}`)
   const got = reply && (await reply.json().catch(() => null))
   // Something newer was asked for while this was on its way.
   if (turn !== asked) return
   if (!got) {
+    // Deleted elsewhere, as the next look at the graph shows.
+    if (status === 404) load()
     tell(failed ?? LOST, true)
     waiting = setTimeout(loadChat, 4000)
     return

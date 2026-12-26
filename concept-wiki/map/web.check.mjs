@@ -107,7 +107,7 @@ test('only concepts in the graph with safe ids can be read, opened or asked', as
   assert.equal(JSON.parse((await s.call(`/chat?id=mutex&have=${chat.version}`)).text).turns, null)
   for (const id of ['nothing', '', '../../secret', '../mutex', 'constructor', 'mutex%00', 'bad']) {
     assert.equal((await s.call(`/chat?id=${encodeURIComponent(id)}`)).status, 404, id)
-    for (const path of ['/open', '/stop']) assert.equal((await s.call(`${path}?id=${encodeURIComponent(id)}`, { method: 'POST' })).status, 404, id)
+    for (const path of ['/open', '/stop', '/remove']) assert.equal((await s.call(`${path}?id=${encodeURIComponent(id)}`, { method: 'POST' })).status, 404, id)
     assert.equal((await s.post(`/unclear?id=${encodeURIComponent(id)}`, { isUnclear: true })).status, 404, id)
     assert.equal((await s.call(`/stream?id=${encodeURIComponent(id)}`)).status, 404, id)
     assert.equal((await s.post('/ask', { id, question: 'hm?' })).status, 404, id)
@@ -123,6 +123,9 @@ test('only concepts in the graph with safe ids can be read, opened or asked', as
     assert.equal((await s.post(path, { id: 'mutex', title: 'x', question: 'x'.repeat(17_000) })).status, 413)
     assert.equal((await s.post(path, { id: 'mutex', title: 'x', question: 'x'.repeat(3_000_000) })).status, 413)
   }
+  // A concept that was deleted is in no graph, and its name has to be a safe one all the same.
+  for (const id of ['', '../../secret', '../mutex', 'mutex%00', 'Mutex', 'a/b']) assert.equal((await s.post(`/restore?id=${encodeURIComponent(id)}`, { stamp: 5 })).status, 404, id)
+  for (const stamp of [undefined, '5', 1.5, null, '/../x']) assert.equal((await s.post('/restore?id=gone', { stamp })).status, 404)
   assert.deepEqual(s.orders(), [])
   s.child.kill()
 })

@@ -11,12 +11,14 @@
 //   { make: { job, title, quote, question, parent } }
 //   { stop: id }                                    end the answer that is being written
 //   { unclear: { id, isUnclear } }
+//   { remove: { job, id } }                         delete a concept
+//   { restore: { job, id, stamp } }                 undo that
 //   { once: code }                                  signs one browser in; '' from a hub too old for it
 // and reads:
 //   { claim: true }                                 /concepts map was run
 //   { once: true }                                  the chat is to have a sign-in link
 //   { id, state, reason, text }                     how an answer is going
-//   { made: { job, id, isAsking, reason } }
+//   { made: { job, id, isAsking, stamp, reason } }  how making, deleting or restoring one went
 import { randomBytes } from 'node:crypto'
 import { dirname, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -33,8 +35,8 @@ const seat = takeSeat({
   run: randomBytes(12).toString('base64url'),
   onAddress: address => say({ address }),
   onWaiting: note => say({ address: null, note }),
-  onOrder({ open, ask, make, stop, unclear }) {
-    if (open || ask || make || stop || unclear) say({ open, ask, make, stop, unclear })
+  onOrder({ open, ask, make, stop, unclear, remove, restore }) {
+    if (open || ask || make || stop || unclear || remove || restore) say({ open, ask, make, stop, unclear, remove, restore })
   },
   onOnce: once => say({ once }),
   onFailure(error) {

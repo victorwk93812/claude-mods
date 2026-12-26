@@ -20,6 +20,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('concepts-th
   <symbol id="s-find" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></symbol>
   <symbol id="s-new" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
   <symbol id="s-less" viewBox="0 0 16 16"><path d="M3 8h10"/></symbol>
+  <symbol id="s-close" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
   <symbol id="s-fit" viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></symbol>
   <symbol id="s-tidy" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3"/></symbol>
   <symbol id="s-wide" viewBox="0 0 16 16"><path d="M9.5 6.5 13 3M9.8 3H13v3.2M6.5 9.5 3 13M6.2 13H3V9.8"/></symbol>
@@ -80,7 +81,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('concepts-th
         <nav id="above" aria-label="Under"></nav>
         <h2 id="title" tabindex="-1"></h2>
         <p id="summary"></p>
-        <div id="facts"><button id="unclear" type="button" aria-pressed="false" hidden>Still unclear</button><span id="counts"></span></div>
+        <div id="facts"><button id="unclear" type="button" aria-pressed="false" hidden>Still unclear</button><span id="counts"></span><button id="remove" class="quiet" type="button" aria-haspopup="dialog" hidden>Delete</button></div>
         <p id="open"></p>
         <figure id="passage"><figcaption>The passage it came from</figcaption><blockquote id="quote"></blockquote></figure>
         <dl id="near"></dl>
@@ -101,6 +102,11 @@ try { document.documentElement.dataset.theme = localStorage.getItem('concepts-th
 </div>
 
 <div id="said" role="status"></div>
+<div id="removed" role="group" aria-label="Deleted concept" hidden>
+  <span id="removedText" role="status"></span>
+  <button id="undo" type="button">Undo</button>
+  <button id="dismiss" class="quiet" type="button" aria-label="Close" title="Close"><svg><use href="#s-close"/></svg></button>
+</div>
 <div id="card" hidden></div>
 
 <dialog id="finder" aria-label="Find">
@@ -118,6 +124,13 @@ try { document.documentElement.dataset.theme = localStorage.getItem('concepts-th
     <p id="newState" role="status"></p>
     <div class="row"><button id="cancel" class="quiet" type="button">Cancel</button><button id="create" class="main">Create</button></div>
   </form>
+</dialog>
+
+<dialog id="sure" aria-labelledby="sureTitle" aria-describedby="sureText">
+  <h2 id="sureTitle"></h2>
+  <p id="sureText"></p>
+  <p id="sureState" role="status"></p>
+  <div class="row"><button id="keepIt" type="button">Keep it</button><button id="removeIt" type="button">Delete</button></div>
 </dialog>
 
 <div id="gate" hidden>

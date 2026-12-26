@@ -148,7 +148,7 @@ export function webHandler({ projects, members, codes, isKnown }) {
     if (!isSame(request.headers['x-concepts-token'], key)) return reply(401, 'not signed in')
     if (route === 'GET /projects') return json({ projects: await list() })
 
-    if (!['GET /data', 'GET /chat', 'GET /stream', 'POST /open', 'POST /ask', 'POST /new', 'POST /hide', 'POST /stop', 'POST /unclear'].includes(route)) {
+    if (!['GET /data', 'GET /chat', 'GET /stream', 'POST /open', 'POST /ask', 'POST /new', 'POST /hide', 'POST /stop', 'POST /unclear', 'POST /remove', 'POST /restore'].includes(route)) {
       return reply(404, 'not found')
     }
     const place = url.searchParams.get('place') ?? ''
@@ -195,6 +195,13 @@ export function webHandler({ projects, members, codes, isKnown }) {
       return reply(202)
     }
 
+    if (route === 'POST /remove') {
+      if (!nodes.has(id)) return missing()
+      if (!can.includes('remove')) return reply(501, UNABLE)
+      const { stamp, reason } = await members.remove(member, id)
+      return reason ? reply(503, reason) : json({ stamp })
+    }
+
     const raw = await body(request)
     if (raw === undefined) return reply(413, 'That is too long.', undefined, { connection: 'close' })
     const fields = fieldsOf(raw)
@@ -213,6 +220,13 @@ export function webHandler({ projects, members, codes, isKnown }) {
       if (!can.includes('unclear')) return reply(501, UNABLE)
       members.mark(member, id, fields.isUnclear)
       return reply(202)
+    }
+    if (route === 'POST /restore') {
+      // It is in no graph now, and names a file all the same.
+      if (!id || slug(id) !== id || !Number.isSafeInteger(fields.stamp)) return missing()
+      if (!can.includes('remove')) return reply(501, UNABLE)
+      const { reason } = await members.restore(member, id, fields.stamp)
+      return reason ? reply(503, reason) : reply(204)
     }
     const question = text(fields.question).trim()
 

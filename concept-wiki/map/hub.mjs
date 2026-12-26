@@ -10,12 +10,14 @@
 // then on the hub says
 //   { address: { ..., key } }                what address.mjs says of it
 //   { open: id }  { ask: { id, question } }  { make: { job, title, quote, question, parent } }
-//   { stop: id }  { unclear: { id, isUnclear } }   only to one that can
+//   { stop: id }  { unclear: { id, isUnclear } }   only to one that can, as the next two
+//   { remove: { job, id } }  { restore: { job, id, stamp } }   deletes a concept, or undoes that
 //   { heard: true }                          at once, to { front }
 //   { once: code }                           to { once }: it signs one browser in (codes.mjs)
 //   { yield: true }                          the service takes over: leave it time to
 // and the member
 //   { front: time }  { id, state, reason, text }  { made: { job, id, isAsking, reason } }
+//   { made: { job, id, stamp, reason } }     of { remove } and { restore }: `stamp` is what undoes it
 //   { once: true }                           only to a hub that can: others say nothing
 //
 // Two more first lines get one answer:
