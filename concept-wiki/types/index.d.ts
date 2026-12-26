@@ -18,6 +18,12 @@ export type ConceptNode = {
   review: { level: number; due: number } | null
 }
 
+/** What led to a concept: those under it, and those it was related to. */
+export type Links = { children: string[]; relatedBy: string[] }
+
+/** A deleted concept. Its note in the trash is named after `id` and `stamp`. */
+export type Deleted = { id: string; title: string; stamp: number }
+
 export type Graph = { version: 1; nodes: Record<string, ConceptNode> }
 
 export type Turn = {
@@ -40,6 +46,10 @@ export type Ui = {
   reviewed: number
   /** What is folded out in the map's view. */
   opened: string[]
+  /** The concept that is about to be deleted, once the person says so. */
+  removing: string | null
+  /** The one deleted last, which can be put back. */
+  deleted: Deleted | null
 }
 
 export type Live = Record<string, { text: string; kind: 'chat' | 'dig' }>

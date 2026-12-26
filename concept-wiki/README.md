@@ -38,6 +38,7 @@ In a **chat**, the top line is the way back: click any concept in it. Type a que
 - **Still unclear** marks it with `?`, until you press **Clear now**.
 - **Docs** writes a note from the chat, for you to check and save.
 - **To main chat** puts the concept into your prompt.
+- **Delete**, at the far end, removes a concept you made by mistake. It asks once, and **Undo** is under the list for the next 10 minutes. See [Deleted concepts](#deleted-concepts).
 
 **Review** asks about one concept after another until none is due. Each grade says when the concept comes back, such as `Got it · 7d`. While the pane has the keys, Enter takes the suggested grade.
 
@@ -46,6 +47,8 @@ Highlighting and hover details need the fullscreen terminal view. Answers, summa
 Panes are drawn in the terminal, not on claude.ai or a phone, so questions you send from there stay in the main chat. The browser map works there, in a tab of its own: send `/concepts map` in the chat, and open the link it answers with.
 
 ## The browser map
+
+The map needs [Node](https://nodejs.org) as `node` on your `PATH`, on the machine where Claude Code runs. Claude Code doesn't bring one along. Version 24 passes all checks, and version 18 is too old. Without Node, the rest of the mod works as usual.
 
 Run `/concepts map` in a project. It answers in the chat with a sign-in link for each way to the page that works. Open one of them, and bookmark the page: the address is the same for all your projects, and from one session to the next. The browser stays signed in, so the address alone is enough from then on.
 
@@ -77,10 +80,11 @@ Click a concept to read it beside the map: what it is, the passage it came from,
 - Click an underlined term to go to that concept. A dashed term with a **+** has no page yet: clicking it makes one, with the passage it came from.
 - **Copy** a piece of code or a whole answer.
 - Press **Open in terminal** to show the concept in the Concepts pane.
+- **Delete** the concept. It asks once, and then offers **Undo** until you close that, delete another, leave the project or reload the page. See [Deleted concepts](#deleted-concepts).
 
 **New concept** starts one from a title, with a passage and a question if you like. **Find** (Ctrl+K, ⌘K or `/`) jumps to a concept by any of its names, to another project, or to a new concept, without the mouse. Esc closes what is open. The round button at the top right switches between the system's colours, light and dark.
 
-**Stop** and **Still unclear** are there when the session in that project has a version of this mod that can do them. After an update, restart the sessions that are open.
+**Stop**, **Still unclear** and **Delete** are there when the session in that project has a version of this mod that can do them. After an update, restart the sessions that are open.
 
 Answers use your Claude usage, and at most three are written at once in a project.
 
@@ -244,8 +248,16 @@ From a shell, both values are written as text:
 echo '{"mapPort":"4750","mapWithSession":"true"}' | claude plugin configure concept-wiki@victorwk93812-mods --values-stdin
 ```
 
+## Deleted concepts
+
+Deleting a concept takes its note and its whole chat out of the project, and nothing else. The concepts under it move to the one above it, or stand alone when there is none. Where another answer links to it, the term is one without a concept again. An answer that is being written is stopped first, and what there is of it goes along.
+
+Nothing is erased. The note moves to `.concepts/trash/`, as `<concept>.<number>.md`, and **Undo** brings it back with its links, as far as the concepts at the other end are still there. If you have made a new concept of the same name since, that one stays, and the deleted one is left in the trash.
+
+The files there are plain Markdown, and stay until you remove them. To erase what you deleted for good, remove the folder `.concepts/trash/`.
+
 ## Your data
 
-`.concepts/` holds your questions and the answers, and is ignored by git at first. Delete `.concepts/.gitignore` to commit it, after checking it for anything private.
+`.concepts/` holds your questions and the answers, and is ignored by git at first. Delete `.concepts/.gitignore` to commit it, after checking it for anything private. That goes for `.concepts/trash/` as well, which holds what you deleted.
 
 The browser map's key, its sockets, the list of your projects (`projects-<machine>.json`) and the port that SSH last used (`far-<machine>.json`) are in `~/.local/state/concept-wiki/`, or under `$XDG_STATE_HOME` when that is set.

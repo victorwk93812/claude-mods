@@ -1,4 +1,4 @@
-import type { ConceptNode, Grade, Graph } from '../types'
+import type { ConceptNode, Grade, Graph, Links } from '../types'
 
 export const DAY = 86_400_000
 const INTERVALS = [1, 3, 7, 16, 35]
@@ -25,6 +25,46 @@ export function findNode(graph: Graph, title: string): ConceptNode | undefined {
   )
 }
 
+export const linksTo = (graph: Graph, id: string): Links => {
+  const others = allNodes(graph).filter(n => n.id !== id)
+  return {
+    children: others.filter(n => n.parent === id).map(n => n.id),
+    relatedBy: others.filter(n => n.related.includes(id)).map(n => n.id),
+  }
+}
+
+const mapNodes = (graph: Graph, change: (node: ConceptNode) => ConceptNode): Graph => ({
+  ...graph,
+  nodes: Object.fromEntries(allNodes(graph).map(n => [n.id, change(n)])),
+})
+
+/** The graph without a concept: what was under it goes under its parent, or stands alone. */
+export function withoutNode(graph: Graph, id: string): Graph {
+  const { [id]: gone, ...nodes } = graph.nodes
+  const parent = nodeOf({ version: 1, nodes }, gone?.parent)?.id ?? null
+  return mapNodes({ ...graph, nodes }, n => ({
+    ...n,
+    // In a loop of two, the one left would be its own parent.
+    parent: n.parent !== id ? n.parent : parent === n.id ? null : parent,
+    related: n.related.filter(one => one !== id),
+  }))
+}
+
+/** The graph with a deleted concept back in it, linked to those of the others that are still there. */
+export function withNode(graph: Graph, node: ConceptNode, { children, relatedBy }: Links): Graph {
+  const back = {
+    ...node,
+    parent: nodeOf(graph, node.parent)?.id ?? null,
+    related: node.related.filter(one => nodeOf(graph, one)),
+  }
+  const { nodes } = mapNodes(graph, n => ({
+    ...n,
+    parent: children.includes(n.id) ? back.id : n.parent,
+    related: relatedBy.includes(n.id) && !n.related.includes(back.id) ? [...n.related, back.id] : n.related,
+  }))
+  return { ...graph, nodes: { ...nodes, [back.id]: back } }
+}
+
 export function newNode(
   title: string,
   fields: Partial<Pick<ConceptNode, 'parent' | 'quote' | 'session'>>,
@@ -49,7 +89,7 @@ export function newNode(
   }
 }
 
-const strings = (value: unknown): string[] =>
+export const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string') : []
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
 const number = (value: unknown, other: number): number =>
@@ -145,6 +185,17 @@ export const dueNodes = (graph: Graph, now: number): ConceptNode[] =>
   allNodes(graph)
     .filter(n => isDue(n, now))
     .sort((a, b) => a.review!.due - b.review!.due)
+
+/** What goes with a concept when it is deleted, in words. */
+export function lossOf(graph: Graph, node: ConceptNode): string {
+  const { questions } = node
+  const under = linksTo(graph, node.id).children.length
+  const parent = nodeOf(graph, node.parent)
+  const lost = !questions ? 'No question was asked in it.'
+    : questions === 1 ? 'Its question and the answer go with it.' : `Its ${questions} questions and their answers go with it.`
+  const kept = under ? ` The ${under === 1 ? 'concept' : `${under} concepts`} under it ${under === 1 ? 'stays' : 'stay'}${parent ? `, under ${parent.title}` : ''}.` : ''
+  return lost + kept
+}
 
 export const isUnsure = (node: ConceptNode): boolean => node.isUnclear || node.open.length > 0
 /** Whether a review went well enough for it to stay away longer. */

@@ -65,7 +65,7 @@ function take(i) {
 }
 
 function openFind() {
-  if ($('finder').open || $('new').open || !$('gate').hidden) return
+  if ($('finder').open || $('new').open || $('sure').open || !$('gate').hidden) return
   $('find').value = ''
   $('find').placeholder = place ? `Find in ${$('project').textContent}, or a project` : 'Find a project'
   drawHits()
@@ -90,7 +90,7 @@ $('find').addEventListener('keydown', e => {
   e.preventDefault()
 })
 // A press beside it closes it, as Esc does.
-for (const id of ['finder', 'new']) $(id).addEventListener('pointerdown', e => { if (e.target === $(id)) $(id).close() })
+for (const id of ['finder', 'new', 'sure']) $(id).addEventListener('pointerdown', e => { if (e.target === $(id)) $(id).close() })
 
 function openNew(title = '') {
   $('new').showModal()

@@ -24,7 +24,7 @@ export function gather({ onSeen, onFront, makeCode }) {
   const asks = new Map()
   // Who wants to hear how that goes.
   const watchers = new Set()
-  // Concepts asked for and not yet made: what to do with each one's outcome.
+  // What was asked for and is not yet done, such as a new concept: what to do with each one's outcome.
   const jobs = new Map()
 
   const asksAt = place => asks.get(place) ?? asks.set(place, new Map()).get(place)
@@ -46,11 +46,11 @@ export function gather({ onSeen, onFront, makeCode }) {
 
   function hear(member, said) {
     if (said.made) {
-      const { job, id, isAsking, reason } = said.made
+      const { job, id, isAsking, stamp, reason } = said.made
       const wanted = jobs.get(job)
       if (wanted?.member !== member) return
       if (isAsking === true && text(id)) setAsk(member, id, 'asked')
-      return wanted.settle(text(id) ? { id } : { reason: text(reason).slice(0, 300) || 'It could not be made.' })
+      return wanted.settle(text(id) ? { id, stamp: number(stamp) } : { reason: text(reason).slice(0, 300) || 'It could not be done.' })
     }
     const { id, state, reason } = said
     if (!text(id) || slug(id) !== id || !REPORTS.includes(state)) return
@@ -65,8 +65,30 @@ export function gather({ onSeen, onFront, makeCode }) {
     for (const [id, ask] of asksAt(member.place)) {
       if (ask.member === member && isUnderWay(ask)) setAsk(member, id, 'failed', 'The session closed before the answer was done.')
     }
-    for (const job of [...jobs.values()]) if (job.member === member) job.settle({ reason: 'The session closed before it was made.' })
+    for (const job of [...jobs.values()]) if (job.member === member) job.settle({ reason: 'The session closed before it was done.' })
     onSeen(member.folder)
+  }
+
+  /** Has a session do something that it answers with `made`. Resolves { id, stamp } or { reason }. */
+  function order(member, name, wanted) {
+    const job = randomBytes(9).toString('base64url')
+    return new Promise(resolve => {
+      const settle = outcome => {
+        clearTimeout(timer)
+        jobs.delete(job)
+        resolve(outcome)
+      }
+      const timer = setTimeout(() => settle({ reason: 'The session did not take it.' }), HEARD_MS)
+      jobs.set(job, { member, name, settle })
+      member.channel.send({ [name]: { job, ...wanted } })
+    })
+  }
+
+  /** Forgets how the last question in a concept went, as a new one of its name has none. */
+  function forget(place, id) {
+    clearTimeout(asks.get(place)?.get(id)?.timer)
+    asks.get(place)?.delete(id)
+    for (const one of [...watchers]) if (one.place === place && one.id === id) one.hear()
   }
 
   return {
@@ -110,7 +132,7 @@ export function gather({ onSeen, onFront, makeCode }) {
     },
     isAsking: (place, id) => isUnderWay(asks.get(place)?.get(id)),
     isFull: place =>
-      [...jobs.values()].filter(job => job.member.place === place).length +
+      [...jobs.values()].filter(job => job.name === 'make' && job.member.place === place).length +
         [...asksAt(place).values()].filter(isUnderWay).length >= MAX_BUSY,
 
     open: (member, id) => member.channel.send({ open: id }),
@@ -122,18 +144,17 @@ export function gather({ onSeen, onFront, makeCode }) {
     },
 
     /** Has a session make a concept, or find it. Resolves { id } or { reason }. */
-    make(member, wanted) {
-      const job = randomBytes(9).toString('base64url')
-      return new Promise(resolve => {
-        const settle = outcome => {
-          clearTimeout(timer)
-          jobs.delete(job)
-          resolve(outcome)
-        }
-        const timer = setTimeout(() => settle({ reason: 'The session did not take it.' }), HEARD_MS)
-        jobs.set(job, { member, settle })
-        member.channel.send({ make: { job, ...wanted } })
-      })
+    make: (member, wanted) => order(member, 'make', wanted),
+
+    /** Has a session delete a concept. Resolves { id, stamp }, which undo that, or { reason }. */
+    async remove(member, id) {
+      const writer = asks.get(member.place)?.get(id)
+      // The session that deletes it stops its own answer, and waits for that.
+      if (isUnderWay(writer) && writer.member !== member && writer.member.can.includes('stop')) this.stop(writer.member, id)
+      const done = await order(member, 'remove', { id })
+      if (done.id) forget(member.place, id)
+      return done
     },
+    restore: (member, id, stamp) => order(member, 'restore', { id, stamp }),
   }
 }

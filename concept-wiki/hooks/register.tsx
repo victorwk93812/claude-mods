@@ -14,8 +14,8 @@ const NO_DOC: Doc = { nodeId: null, text: '', isBusy: false, note: '' }
 
 const ui = atom(
   { plugin: 'concept-wiki', key: 'ui' } as const,
-  { view: 'graph', nodeId: null, stack: [], collapsed: [], isMuted: false, reviewed: 0, opened: [] },
-  { shape: 'ui-3' },
+  { view: 'graph', nodeId: null, stack: [], collapsed: [], isMuted: false, reviewed: 0, opened: [], removing: null, deleted: null },
+  { shape: 'ui-4' },
 )
 const graph = atom(
   { plugin: 'concept-wiki', key: 'graph' } as const,
@@ -93,6 +93,8 @@ function hostOf($: EngineInterface, settings: Pick<Host, 'notesSession' | 'mapPo
       stat: path => $.fs.stat(path),
       list: path => $.fs.list(path),
       copy: (from, to) => $.fs.copy(from, to),
+      remove: (path: string, options?: { ifVersion: number }) =>
+        options ? $.fs.remove(path, options) : $.fs.remove(path),
     } as Host['fs'],
     clock: {
       sleep: ms => $.clock.sleep(ms),
@@ -138,7 +140,7 @@ export const register: Register = (on, options) => {
     await io.state.brief.set(held => ({ ...held, isBusy: false }))
     await io.state.docs.set(held => ({ ...held, isBusy: false }))
     await io.state.map.set(() => NO_MAP)
-    await act.go(io, now => ({ opened: [], view: ['map', 'code', 'review'].includes(now.view) ? 'graph' : now.view }))
+    await act.go(io, now => ({ opened: [], removing: null, deleted: null, view: ['map', 'code', 'review'].includes(now.view) ? 'graph' : now.view }))
     if (await $.fs.exists(await folder(io))) {
       await loadGraph(io)
       if (io.isMapAuto) await act.startMap(io, true)

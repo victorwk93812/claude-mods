@@ -25,7 +25,7 @@ export type Host = {
   ui: Pick<EngineInterface['ui'], 'toast' | 'status' | 'open' | 'scroll' | 'focus' | 'copy'>
   model: Pick<EngineInterface['model'], 'complete' | 'stream'>
   session: Pick<EngineInterface['session'], 'root' | 'id' | 'model' | 'send'>
-  fs: Pick<EngineInterface['fs'], 'read' | 'write' | 'exists' | 'stat' | 'list' | 'copy'>
+  fs: Pick<EngineInterface['fs'], 'read' | 'write' | 'exists' | 'stat' | 'list' | 'copy' | 'remove'>
   clock: Pick<EngineInterface['clock'], 'sleep' | 'after'>
   process: Pick<EngineInterface['process'], 'run' | 'open' | 'read' | 'send'>
   prompt: Pick<EngineInterface['prompt'], 'fill'>

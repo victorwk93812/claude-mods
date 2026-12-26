@@ -104,8 +104,8 @@ test('an open line is no way around the key: with a new one it ends', async () =
 
 test('an answer is stopped, and a concept marked, by a session that can', async () => {
   const s = await serve()
-  assert.deepEqual((await s.data()).can, ['stop', 'unclear'])
-  assert.deepEqual((await s.chat()).can, ['stop', 'unclear'])
+  assert.deepEqual((await s.data()).can, ['stop', 'unclear', 'remove'])
+  assert.deepEqual((await s.chat()).can, ['stop', 'unclear', 'remove'])
   // Nothing to stop.
   assert.equal((await s.post('/stop?id=mutex', {})).status, 204)
   await s.post('/ask', { id: 'mutex', question: 'why?' })
@@ -125,14 +125,69 @@ test('an answer is stopped, and a concept marked, by a session that can', async 
   await until(async () => (await older.call('/data')).status === 200)
   assert.deepEqual([(await older.data()).can, (await older.chat()).can], [[], []])
   assert.equal((await older.post('/ask', { id: 'mutex', question: 'why?' })).status, 202)
-  const refused = [await older.post('/stop?id=mutex', {}), await older.post('/unclear?id=mutex', { isUnclear: true })]
-  assert.deepEqual(refused.map(one => one.status), [501, 501])
+  const refused = [await older.post('/stop?id=mutex', {}), await older.post('/unclear?id=mutex', { isUnclear: true }), await older.post('/remove?id=mutex', {}), await older.post('/restore?id=mutex', { stamp: 5 })]
+  assert.deepEqual(refused.map(one => one.status), [501, 501, 501, 501])
   assert.match(refused[0].text, /older version/)
   await until(() => lines.some(one => one.ask))
   await sleep(100)
-  assert.ok(!lines.some(one => 'stop' in one || 'unclear' in one), JSON.stringify(lines))
+  assert.ok(!lines.some(one => ['stop', 'unclear', 'remove', 'restore'].some(name => name in one)), JSON.stringify(lines))
   channel.close()
   s.child.kill()
+})
+
+test('a concept is deleted and put back by the session, which says how it went', async () => {
+  const s = await serve()
+  await s.post('/ask', { id: 'mutex', question: 'why?' })
+  const line = s.listen()
+  const removing = s.post('/remove?id=mutex', {})
+  const { remove } = await s.heard(one => one.remove)
+  assert.deepEqual(remove, { job: remove.job, id: 'mutex' })
+  s.tell({ id: 'mutex', state: 'failed', reason: 'stopped' })
+  s.tell({ made: { job: remove.job, id: 'mutex', stamp: 1234 } })
+  assert.deepEqual([(await removing).status, (await removing).text], [200, '{"stamp":1234}'])
+  await until(() => line.isOver)
+  // How its last question went is forgotten: the next concept of its name has none.
+  assert.equal((await s.chat()).state, '')
+
+  const again = s.post('/remove?id=mutex', {})
+  s.tell({ made: { job: (await s.heard(one => one.remove)).remove.job, reason: 'It was deleted already.' } })
+  assert.deepEqual([(await again).status, (await again).text], [503, 'It was deleted already.'])
+
+  // What is put back is in no graph.
+  const restoring = s.post('/restore?id=gone', { stamp: 1234 })
+  const { restore } = await s.heard(one => one.restore)
+  assert.deepEqual(restore, { job: restore.job, id: 'gone', stamp: 1234 })
+  s.tell({ made: { job: restore.job, id: 'gone' } })
+  assert.equal((await restoring).status, 204)
+  // Deleting takes no answer's place, and is told of when the session goes.
+  for (const id of ['mutex', 'other']) assert.equal((await s.post('/ask', { id, question: 'a' })).status, 202)
+  const last = s.post('/remove?id=fourth', {})
+  await s.heard(one => one.remove)
+  assert.equal((await s.post('/ask', { id: 'third', question: 'b' })).status, 202)
+  s.tell({ made: { job: 'another', id: 'fourth', stamp: 1 } })
+  s.child.kill()
+  await last.catch(() => undefined)
+})
+
+test('of two sessions, the one that answers is stopped when the other deletes', async () => {
+  const at = { ...(await shared()), isWaiting: true }
+  const one = await serve(at)
+  assert.equal((await one.post('/ask', { id: 'mutex', question: 'why?' })).status, 202)
+  await one.heard(said => said.ask)
+  one.tell({ id: 'mutex', state: 'answering', text: 'So' })
+  const two = await serve(at)
+  assert.equal((await two.post('/remove?id=mutex', {}, { 'x-concepts-run': 'r'.repeat(16) })).status, 412)
+  const removing = two.post('/remove?id=mutex', {})
+  assert.deepEqual(await one.heard(said => said.stop), { stop: 'mutex' })
+  const { remove } = await two.heard(said => said.remove)
+  // A job is its own session's to finish.
+  one.tell({ made: { job: remove.job, id: 'mutex', stamp: 1 } })
+  await sleep(100)
+  two.tell({ made: { job: remove.job, id: 'mutex', stamp: 2 } })
+  assert.equal((await removing).text, '{"stamp":2}')
+  assert.deepEqual(one.orders().map(said => Object.keys(said)[0]), ['ask', 'stop'])
+  one.child.kill()
+  two.child.kill()
 })
 
 test('a concept is made by the session, and its question is under way at once', async () => {
@@ -202,12 +257,12 @@ test('a session that goes away while it answers is told of at once, and the proj
     return chat.state === 'failed' && chat
   }, 'the failure', 1000)
   assert.deepEqual([state, reason, run], ['failed', 'The session closed before the answer was done.', ''])
-  assert.deepEqual([(await making).status, (await making).text], [503, 'The session closed before it was made.'])
+  assert.deepEqual([(await making).status, (await making).text], [503, 'The session closed before it was done.'])
 
   // What is there can be read, and nothing asked.
   const data = await member.data()
   assert.deepEqual([data.run, data.nodes.map(node => node.id)], ['', ['mutex']])
-  for (const [path, value] of [['/ask', { id: 'mutex', question: 'hm?' }], ['/new', { title: 'x' }], ['/open?id=mutex', {}]]) {
+  for (const [path, value] of [['/ask', { id: 'mutex', question: 'hm?' }], ['/new', { title: 'x' }], ['/open?id=mutex', {}], ['/remove?id=mutex', {}], ['/restore?id=gone', { stamp: 5 }]]) {
     const { status, text } = await member.post(path, value)
     assert.deepEqual([status, text], [409, 'This project is offline. Open Claude Code in it to ask.'])
   }
