@@ -1,9 +1,9 @@
-import type { ConceptNode, Grade, Graph, Turn } from '../types'
+import type { ConceptNode, Deleted, Grade, Graph, Turn } from '../types'
 import type { Host } from './host'
 import * as act from './actions'
 import { splitQuote } from './ask'
 import {
-  DAY, age, ago, ahead, ancestors, dueNodes, isDue, isRecalled, isUnsure, latest, linkTerms, markTerms, nextReview,
+  DAY, age, ago, ahead, ancestors, dueNodes, isDue, isRecalled, isUnsure, latest, linkTerms, lossOf, markTerms, nextReview,
   nodeOf, schedule, termOf, treeRows,
 } from './graph'
 import type { Row } from './graph'
@@ -201,10 +201,24 @@ export function placeDetails(rows: number, list: number, wanted: number): { heig
   return { height: fixed, isUnder: false }
 }
 
+// For so long a deleted concept can be put back from here.
+const UNDO_MS = 10 * 60_000
+
+/** What was just deleted, with the way back. */
+function undoRow(io: Host, t: Table, size: Size, { title }: Deleted) {
+  const { Box, Text } = t
+  return (
+    <Box flexShrink={0} columnGap={2} marginTop={size.isLow ? 0 : 1}>
+      <Text dimColor>{cutTo(`Deleted ${title}`, size.columns - 9)}</Text>
+      {main(t, 'undo', 'Undo', () => act.later(io, () => act.undo(io)))}
+    </Box>
+  )
+}
+
 async function drawGraph(io: Host, size: Size, t: Table) {
   const { Box, Text } = t
   const value = await io.state.graph.get()
-  const { collapsed } = await io.state.ui.get()
+  const { collapsed, deleted } = await io.state.ui.get()
   const answering = await io.state.live.get()
   const project = (await io.session.root()).split('/').at(-1) ?? ''
   const now = Date.now()
@@ -216,7 +230,8 @@ async function drawGraph(io: Host, size: Size, t: Table) {
   const room = size.columns - 1
 
   // The header, the button, the field and the blank lines between them.
-  const taken = size.isLow ? 3 : 8
+  const undoing = deleted && now - deleted.stamp < UNDO_MS ? deleted : null
+  const taken = (size.isLow ? 3 : 8) + (undoing ? (size.isLow ? 1 : 2) : 0)
   const cards = withCards(rows)
   const wanted = Math.min(20, Math.max(0, ...[...cards, ...(last ? [last] : [])].map(n => rowsIn(planCard(n, 20, room - 2)))))
   const { height, isUnder } = placeDetails(size.rows - taken, rows.length, wanted)
@@ -262,6 +277,7 @@ async function drawGraph(io: Host, size: Size, t: Table) {
         {isUnder && card}
       </Box>
       {!isUnder && card}
+      {undoing && undoRow(io, t, size, undoing)}
       {last && !size.isLow && actions(t, size, main(t, 'continue', `Continue with ${cutTo(last.title, room - 17)} ›`, () => act.openNode(io, last.id)))}
       {field(t, size, 'new', 'Open or add a concept', 'open', false, title => {
         act.later(io, () => act.openConcept(io, { title }))
@@ -278,9 +294,26 @@ function recent(turns: readonly Turn[]): readonly Turn[] {
   return turns.slice(from)
 }
 
+/** Asks before a concept is deleted, in the place of what else there is to do. */
+function sure(io: Host, t: Table, size: Size, value: Graph, node: ConceptNode) {
+  const { Box, Text } = t
+  return (
+    <Box flexDirection="column" flexShrink={0} marginTop={size.isLow ? 0 : 1}>
+      <Text bold>Delete {node.title}?</Text>
+      <Text>{lossOf(value, node)}</Text>
+      {actions(
+        t,
+        size,
+        main(t, 'keep', 'Keep it', () => act.askRemoval(io, null)),
+        side(t, 'delete', 'Delete', () => act.later(io, () => act.remove(io, node.id))),
+      )}
+    </Box>
+  )
+}
+
 async function drawChat(io: Host, size: Size, t: Table) {
   const { Box, Text, Markdown, Progress } = t
-  const { nodeId, stack } = await io.state.ui.get()
+  const { nodeId, stack, removing } = await io.state.ui.get()
   const value = await io.state.graph.get()
   const node = nodeOf(value, nodeId)
   if (!node) return drawGraph(io, size, t)
@@ -329,7 +362,7 @@ async function drawChat(io: Host, size: Size, t: Table) {
         )}
         {!now && !held.length && <Text dimColor>Nothing asked here yet. Ask below, or have the project's code read for it.</Text>}
       </Box>
-      {actions(
+      {removing === node.id ? sure(io, t, size, value, node) : actions(
         t,
         size,
         now?.kind === 'chat' && main(t, 'stop', 'Stop', () => act.stop(node.id)),
@@ -338,6 +371,8 @@ async function drawChat(io: Host, size: Size, t: Table) {
         side(t, 'unclear', node.isUnclear ? 'Clear now' : 'Still unclear', () => act.toggleUnclear(io, node.id)),
         !now && held.length > 0 && side(t, 'docs', 'Docs', () => act.later(io, () => act.draftDocs(io, node.id))),
         side(t, 'main', 'To main chat', () => act.toMain(io, node.id)),
+        // At the far end, or in a row of its own.
+        <Box flexGrow={1} justifyContent="flex-end">{side(t, 'remove', 'Delete', () => act.askRemoval(io, node.id))}</Box>,
       )}
       {field(t, size, 'ask', `Ask about ${node.title}`, 'ask', true, text => {
         act.later(io, () => act.send(io, node.id, text))

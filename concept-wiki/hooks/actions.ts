@@ -1,9 +1,9 @@
-import type { Doc, Grade, MapInfo, Turn, Ui } from '../types'
+import type { Deleted, Doc, Grade, MapInfo, Turn, Ui } from '../types'
 import { PANE } from './host'
 import type { Host } from './host'
 import * as ask from './ask'
 import { DAY, dueNodes, findNode, newNode, nodeOf, passageOf, plainTerms, schedule, slug } from './graph'
-import { changeGraph, folder, loadGraph, patchNode, readTurns, saveNote } from './store'
+import { changeGraph, clearNote, deleteNode, folder, loadGraph, patchNode, readTurns, restoreNode, saveNote } from './store'
 import { hasLinks, inChat, nameIn, notSeen, phoneAddress, trustedInChat } from './ways'
 import type { Pass } from './ways'
 
@@ -45,13 +45,16 @@ const turn = (role: Turn['role'], text: string, kind: Turn['kind'] = 'chat'): Tu
 
 export async function openNode(io: Host, id: string, isBack = false): Promise<void> {
   if (!nodeOf(await io.state.graph.get(), id)) return
-  await patchNode(io, id, node => ({ ...node, visited: Date.now() }))
+  const value = await patchNode(io, id, node => ({ ...node, visited: Date.now() }))
+  // Another session may have deleted it.
+  if (!nodeOf(value, id)) return void (await go(io, () => ({ view: 'graph', nodeId: null, stack: [] })))
   await io.state.chat.set(() => ({ id, turns: [] }))
   const turns = await readTurns(io, id)
   await io.state.chat.set(now => (now.id === id ? { id, turns } : now))
   await go(io, now => ({
     view: 'chat',
     nodeId: id,
+    removing: null,
     stack:
       isBack || !now.nodeId || now.nodeId === id || now.view !== 'chat'
         ? now.stack
@@ -93,10 +96,14 @@ async function addConcept(io: Host, want: Opening): Promise<Added> {
     id = node.id
     return { ...held, nodes: { ...held.nodes, [id]: node } }
   })
-  if (isNew) await saveNote(io, id)
+  const made = nodeOf(value, id)
+  if (isNew && made) {
+    await clearNote(io, made)
+    await saveNote(io, id)
+  }
   // As at the start of a session, had there been a concept then.
   if (isFirst && io.isMapAuto) later(io, () => startMap(io, true))
-  const title = nodeOf(value, id)?.title ?? want.title
+  const title = made?.title ?? want.title
   const question = want.question?.trim() || (isNew ? `Explain ${title}${want.quote ? ', as it comes up in that passage' : ''}.` : '')
   const quote = question && !isNew && want.quote ? `${want.quote.split('\n').map(l => `> ${l}`).join('\n')}\n\n` : ''
   return { id, title, question: quote + question }
@@ -129,6 +136,12 @@ const setLive = (io: Host, id: string, value: { text: string; kind: Turn['kind']
 
 type OnText = (text: string) => void
 
+const GONE = 'This concept was deleted.'
+function gone(io: Host, onText?: OnText): string {
+  if (!onText) io.ui.toast(GONE)
+  return GONE
+}
+
 /**
  * Asks in a concept's chat, and says why when no answer was saved. A question
  * from the browser map gives `onText`, which hears the reply as it is written;
@@ -142,12 +155,13 @@ export async function send(io: Host, id: string, question: string, onText?: OnTe
   }
   await setLive(io, id, { text: '', kind: 'chat' })
   try {
-    await patchNode(io, id, node => ({
+    const value = await patchNode(io, id, node => ({
       ...node,
       questions: node.questions + 1,
       lastQuestion: question.replace(/^>.*\n?/gm, '').trim().slice(0, 200),
     }))
-    const turns = await saveNote(io, id, [turn('user', question)])
+    const turns = await saveNote(io, id, [turn('user', question)], nodeOf(value, id)?.created)
+    if (!turns.length) return gone(io, onText)
     return await reply(io, id, turns, onText)
   } finally {
     await setLive(io, id, null)
@@ -166,7 +180,7 @@ export async function retry(io: Host, id: string): Promise<void> {
 
 async function reply(io: Host, id: string, turns: readonly Turn[], onText?: OnText): Promise<string> {
   const node = nodeOf(await io.state.graph.get(), id)
-  if (!node) return 'This concept is no longer there.'
+  if (!node) return gone(io, onText)
   if (!onText) void io.ui.scroll({ to: 'end', in: PANE }).catch(() => undefined)
   const stop = new AbortController()
   stops.set(id, stop)
@@ -181,18 +195,19 @@ async function reply(io: Host, id: string, turns: readonly Turn[], onText?: OnTe
     return got.reason || 'no reply'
   }
   const text = got.reason === 'stopped' ? `${got.text}\n\n*(stopped here)*` : got.text
-  const after = await saveNote(io, id, [turn('assistant', text)])
-  later(io, () => refresh(io, id, after))
+  const after = await saveNote(io, id, [turn('assistant', text)], node.created)
+  if (!after.length) return got.reason === 'stopped' ? GONE : gone(io, onText)
+  later(io, () => refresh(io, id, after, node.created))
   return ''
 }
 
 export const stop = (id: string) => stops.get(id)?.abort()
 
-async function refresh(io: Host, id: string, turns: readonly Turn[]): Promise<void> {
+async function refresh(io: Host, id: string, turns: readonly Turn[], created: number): Promise<void> {
   const node = nodeOf(await io.state.graph.get(), id)
-  if (!node) return
+  if (node?.created !== created) return
   const got = await ask.recap(io, node, turns)
-  await patchNode(io, id, now => {
+  await patchNode(io, id, (now, value) => {
     const review = now.review ?? { level: 0, due: Date.now() + DAY }
     if (!got) return { ...now, review }
     const aliases = got.aliases.filter(a => slug(a) !== '' && slug(a) !== now.id)
@@ -202,10 +217,11 @@ async function refresh(io: Host, id: string, turns: readonly Turn[]): Promise<vo
       summary: got.summary,
       open: got.open,
       aliases: [...new Set([...now.aliases, ...aliases])].slice(0, 8),
-      related: [...new Set([...now.related, ...got.related])].slice(-8),
+      // One of them may have been deleted while this was written.
+      related: [...new Set([...now.related, ...got.related])].filter(one => nodeOf(value, one)).slice(-8),
     }
-  })
-  await saveNote(io, id)
+  }, created)
+  await saveNote(io, id, [], created)
 }
 
 export async function digInto(io: Host, id: string): Promise<void> {
@@ -223,11 +239,69 @@ export async function digInto(io: Host, id: string): Promise<void> {
     const turns = await saveNote(io, id, [
       turn('user', `Dig into the code: ${question}`, 'dig'),
       turn('assistant', got.text, 'dig'),
-    ])
-    later(io, () => refresh(io, id, turns))
+    ], node.created)
+    if (turns.length) later(io, () => refresh(io, id, turns, node.created))
   } finally {
-    await setLive(io, id, null)
+    // Deleted meanwhile, its name may be another's, with an answer of its own.
+    if ((await io.state.live.get())[id]?.kind === 'dig') await setLive(io, id, null)
   }
+}
+
+const STOP_MS = 3000
+/** Ends the answer that is being written, and waits until what there is of it is saved. */
+async function stopAnswer(io: Host, id: string): Promise<void> {
+  // Asked again, as it may not have begun when it is stopped the first time.
+  for (let waited = 0; waited < STOP_MS && (await io.state.live.get())[id]?.kind === 'chat'; waited += 50) {
+    stop(id)
+    await io.clock.sleep(50)
+  }
+}
+
+/** Moves a concept to the trash. Undefined when it was gone already. */
+async function removeConcept(io: Host, id: string): Promise<Deleted | undefined> {
+  await stopAnswer(io, id)
+  const deleted = await deleteNode(io, id)
+  // Reading the code can't be stopped. What comes of it is dropped.
+  await setLive(io, id, null)
+  const { now } = await io.state.review.get()
+  const isReviewed = now?.id === id
+  if (isReviewed) await io.state.review.set(() => ({ now: null }))
+  await io.state.chat.set(held => (held.id === id ? { id: '', turns: [] } : held))
+  const { view, reviewed } = await io.state.ui.get()
+  await go(io, held => ({
+    stack: held.stack.filter(one => one !== id),
+    removing: held.removing === id ? null : held.removing,
+    ...(deleted && { deleted }),
+    ...(held.nodeId === id && { nodeId: null, ...(held.view === 'chat' && { view: 'graph' as const, stack: [] }) }),
+  }))
+  if (isReviewed && view === 'review') later(io, () => startReview(io, reviewed))
+  return deleted
+}
+
+/** Asks once whether to delete the concept, or with null no longer does. */
+export async function askRemoval(io: Host, id: string | null): Promise<void> {
+  await go(io, () => ({ removing: id }))
+  if (id) point(io, 'keep')
+}
+
+/** Deletes a concept from the pane, which then offers to undo it. */
+export async function remove(io: Host, id: string): Promise<void> {
+  if (await removeConcept(io, id)) point(io, 'undo')
+}
+
+/** Puts a concept back. Says why when it can't. */
+async function restoreConcept(io: Host, id: string, stamp: number): Promise<string> {
+  const failed = await restoreNode(io, id, stamp)
+  if (!failed) await go(io, ({ deleted }) => ({ deleted: deleted?.id === id && deleted.stamp === stamp ? null : deleted }))
+  return failed
+}
+
+export async function undo(io: Host): Promise<void> {
+  const { deleted } = await io.state.ui.get()
+  if (!deleted) return
+  const failed = await restoreConcept(io, deleted.id, deleted.stamp)
+  if (failed) io.ui.toast(failed)
+  else await openNode(io, deleted.id)
 }
 
 export async function toggleUnclear(io: Host, id: string): Promise<void> {
@@ -273,8 +347,8 @@ export async function answerReview(io: Host, given: string): Promise<void> {
   if (!now || !node || now.isBusy || !given.trim()) return
   await io.state.review.set(() => ({ now: { ...now, answer: given, isBusy: true } }))
   const got = await ask.gradeAnswer(io, node, await readTurns(io, node.id), now.question, given)
-  await io.state.review.set(() => ({
-    now: {
+  await io.state.review.set(held => ({
+    now: held.now?.id !== now.id ? held.now : {
       ...now,
       answer: given,
       isBusy: false,
@@ -592,6 +666,20 @@ async function hear(io: Host, line: string, tell: Tell): Promise<void> {
   if (said.make) later(io, () => makeForMap(io, fieldsOf(said.make), tell))
   if (str(said.stop)) stop(str(said.stop))
   if (said.unclear) await markForMap(io, fieldsOf(said.unclear))
+  if (said.remove) later(io, () => removeForMap(io, fieldsOf(said.remove), tell))
+  if (said.restore) later(io, () => restoreForMap(io, fieldsOf(said.restore), tell))
+}
+
+/** Deletes a concept as the map asks, and says how to undo that. */
+async function removeForMap(io: Host, { job, id }: Record<string, unknown>, tell: Tell): Promise<void> {
+  const deleted = await removeConcept(io, str(id)).catch(why)
+  const how = typeof deleted === 'object' ? { id: deleted.id, stamp: deleted.stamp } : { reason: deleted ?? 'It was deleted already.' }
+  await tell({ made: { job, ...how } }).catch(() => undefined)
+}
+
+async function restoreForMap(io: Host, { job, id, stamp }: Record<string, unknown>, tell: Tell): Promise<void> {
+  const reason = await restoreConcept(io, str(id), Number(stamp)).catch(why)
+  await tell({ made: { job, ...(reason ? { reason } : { id }) } }).catch(() => undefined)
 }
 
 /** Marks a concept as still unclear or not, as the map says: asked twice, it stays so. */
