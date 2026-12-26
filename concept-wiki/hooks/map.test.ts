@@ -18,16 +18,18 @@ const PANE = {
   },
 } as const
 const DIR = '/p/.concepts'
+const CODE = '0123456789abcdef'.repeat(2)
 const start = { cwd: '/p', surface: 'terminal' as const, isInteractive: true }
-const run = (args: string) =>
-  ({ command: 'concepts', args, origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 160 } }) as never
+const run = (args: string, kind = 'composer') =>
+  ({ command: 'concepts', args, origin: { kind }, presentation: { isFullscreen: true, columns: 160 } }) as never
 
 // Stands for the engine and for the map's server: `print` is a line from it,
-// `told` the lines the mod wrote to it.
+// `told` the lines the mod wrote to it. Asked for a code that signs in once, it gives
+// `once`, or nothing while that is undefined; `asked` counts how often.
 function world(on: On, graph: Record<string, object> | null = { mutex: { id: 'mutex', title: 'Mutex', aliases: ['Lock'] } }, env = {}) {
   const files = new Map<string, string>()
   if (graph) files.set(`${DIR}/graph.json`, JSON.stringify({ version: 1, nodes: graph }))
-  const w = { files, argv: [] as string[], ran: [] as string[][], told: [] as Record<string, unknown>[], toasts: [] as string[], copied: [] as string[], isCopyable: true, scrolls: 0, isBroken: false, answer: 'A lock.', hold: undefined as Promise<void> | undefined }
+  const w = { files, argv: [] as string[], ran: [] as string[][], told: [] as Record<string, unknown>[], toasts: [] as string[], copied: [] as string[], isCopyable: true, scrolls: 0, isBroken: false, answer: 'A lock.', once: CODE as string | undefined, asked: 0, hold: undefined as Promise<void> | undefined }
   const queue: unknown[] = []
   let wake = () => {}
   const clock = mock.clock(on)
@@ -80,7 +82,13 @@ function world(on: On, graph: Record<string, object> | null = { mutex: { id: 'mu
     return { value: queue.shift() as { stream: 'stdout'; text: string } }
   })
   on('process.send', (_, e) => {
-    w.told.push(JSON.parse(e.text))
+    const line = JSON.parse(e.text)
+    if (!line.once) w.told.push(line)
+    else {
+      w.asked++
+      if (w.once !== undefined) queue.push({ stream: 'stdout', text: `${JSON.stringify({ once: w.once })}\n` })
+      wake()
+    }
     return { value: undefined }
   })
   const settle = async () => {
@@ -95,7 +103,11 @@ function world(on: On, graph: Record<string, object> | null = { mutex: { id: 'mu
     push({ stream: 'stdout', text: `${typeof line === 'string' ? line : JSON.stringify(line)}\n` })
   const nodes = () => JSON.parse(files.get(`${DIR}/graph.json`)!).nodes as Record<string, any>
   const note = (id: string) => files.get(`${DIR}/nodes/${id}.md`) ?? ''
-  return { w, settle, push, print, nodes, note }
+  const pass = async (ms: number) => {
+    await clock.advance(ms)
+    await settle()
+  }
+  return { w, settle, pass, push, print, nodes, note }
 }
 
 const KEY = 'k'.repeat(43)
@@ -107,6 +119,7 @@ const SOCKET = '/home/you/.local/state/concept-wiki/map-server.sock'
 const SERVE = 'sudo tailscale serve --bg --https=8747 http://127.0.0.1:4747'
 const RELAY_SERVE = 'sudo tailscale serve --bg --https=8748 http://127.0.0.1:4748'
 const signedIn = (address: string) => `${address}#key=${KEY}`
+const once = (address: string) => `${address}#once=${CODE}`
 // A server that nobody has come to yet, and that is in no tailnet.
 const up = (more = {}) => ({ address: {
   machine: 'server', local: LOCAL, tailscale: 'off', tailnet: '', serve: '',
@@ -116,9 +129,10 @@ const up = (more = {}) => ({ address: {
 const TAILNET = { tailscale: 'on', tailnet: SHARED }
 const saved = (told: Record<string, unknown>[]) => told.filter(one => one.state === 'saved').map(one => one.id)
 
-/** Runs /concepts map, with the server saying this of the address. */
-async function mapped($: any, on: On, more = {}, env = {}) {
+/** Runs /concepts map, with the server saying this of the address, and `code` when it is asked for one. */
+async function mapped($: any, on: On, more = {}, env = {}, code: string | undefined = CODE) {
   const at = world(on, undefined, env)
+  at.w.once = code
   await $.session.start(start)
   const ran = $.command.run(run('map'))
   await at.settle()
@@ -141,12 +155,18 @@ const OVER_SSH = { SSH_CONNECTION: '192.0.2.7 50000 192.0.2.1 22' }
 test('on the own computer the address here comes first, and what is not needed says so', async ($, on) => {
   const m = await mapped($, on, { tailscale: 'none', serve: SERVE })
   expect(m.w.argv.slice(2)).toEqual([DIR, '4747'])
-  expect(m.text).toBe([
-    'This project is online on server. The page lists the projects on that machine only.',
-    `In a browser on this machine: ${LOCAL}`,
-    `For your other devices, run this once on server: ${SERVE}`,
-    'The link that signs a browser in is in the Concepts pane.',
-  ].join('\n'))
+  expect(m.text).toBe(`This project is online on server.
+The page lists the projects on that machine only.
+
+In a browser on server itself:
+${once(LOCAL)}
+
+For your other devices, run this once on server:
+${SERVE}
+
+This link works once, and for 10 minutes.
+It signs in whoever opens it first.
+For another, run /concepts map.`)
   expect(await m.ways()).toEqual([
     '✓ A browser on this machine: ready',
     '○ Any device in your tailnet, a phone too: no route yet',
@@ -171,12 +191,18 @@ test('on the own computer the address here comes first, and what is not needed s
 
 test('on a server nobody has come to, the pane has all it takes, and the reply the one next step', async ($, on) => {
   const m = await mapped($, on, {}, OVER_SSH)
-  expect(m.text).toBe([
-    'This project is online on server. The page lists the projects on that machine only.',
-    `From your own computer, first run this there: ssh -L 4748:${SOCKET} server`,
-    `Then open ${FAR} on it.`,
-    'The link that signs a browser in is in the Concepts pane.',
-  ].join('\n'))
+  expect(m.text).toBe(`This project is online on server.
+The page lists the projects on that machine only.
+
+From your own computer, first run this there:
+ssh -L 4748:${SOCKET} server
+
+Then open this on it:
+${once(FAR)}
+
+This link works once, and for 10 minutes.
+It signs in whoever opens it first.
+For another, run /concepts map.`)
   expect(await m.ways()).toEqual([
     '✓ A browser on this machine: ready',
     '○ Your own computer, over SSH: not seen yet',
@@ -194,7 +220,7 @@ test('once SSH is seen to work it comes first, with its own port and no more of 
   const seen = Date.now() - 3 * 3_600_000
   const at = { far: 'now', seen, remote: 'http://127.0.0.1:4760/' }
   const m = await mapped($, on, at, OVER_SSH)
-  expect(m.text).toContain('On your own computer, over SSH: http://127.0.0.1:4760/')
+  expect(m.text).toContain(`On your own computer, over SSH:\n${once('http://127.0.0.1:4760/')}\n`)
   expect(m.text).not.toContain('ssh -L')
   expect(await m.ways()).toEqual([
     '✓ Your own computer, over SSH: working now',
@@ -222,6 +248,7 @@ test('a name that came without the key gets none until the person says it is the
   const at = { far: 'now', relay: RELAY, relayUse: 'now' }
   const m = await mapped($, on, at, OVER_SSH)
   expect(m.text).not.toContain(RELAY)
+  expect(m.text).toContain('\n/concepts map trust computer.example.ts.net:8748')
   expect((await m.ways())[1]).toBe('! Through your own computer to your tailnet, a phone too: check the name')
   expect((await m.all()).join('\n')).toContain('Check that this is your own computer.')
   expect([await m.has('link-relay'), await m.has('code')]).toEqual([false, false])
@@ -433,15 +460,175 @@ test('a reset makes the key in a process of its own, and shows the new link', as
   expect(w.ran.map(argv => argv[1]!.split('/').at(-1))).toEqual(['reset.mjs'])
   await print(up())
   const { text } = await ran
-  expect(text).toContain('signed out')
-  expect(text).not.toContain(KEY)
+  expect(text).toBe('Every browser is signed out, and no link from before works any more.\nFor a new link, run /concepts map.')
+  expect(w.asked).toBe(0)
 })
 
 test('the reply has what is in the way too, and nothing of the key', async ($, on) => {
   const m = await mapped($, on, { local: 'http://127.0.0.1:5000/', note: 'Port 4747 is taken.', sshNote: 'Mind the port.' }, OVER_SSH)
-  for (const part of ['Port 4747 is taken.', `ssh -L 4748:${SOCKET} server`, `Then open ${FAR}`, 'Mind the port.']) expect(m.text).toContain(part)
+  for (const part of ['Port 4747 is taken.', `ssh -L 4748:${SOCKET} server`, `Then open this on it:\n${once(FAR)}`, 'Mind the port.']) expect(m.text).toContain(part)
   expect(m.text).not.toContain('key=')
   expect(m.text).not.toContain(KEY)
+  await m.ui.unmount()
+})
+
+/** Runs a command, with the server saying this of the address after each time it is asked anew. */
+async function said($: any, m: { settle: () => Promise<void>; print: (line: unknown) => Promise<void> }, args: string, more = {}, kind?: string) {
+  const ran = $.command.run(run(args, kind))
+  await m.settle()
+  await m.print(up(more))
+  return (await ran).text as string
+}
+
+test('a phone gets all it needs in the chat: links on lines of their own, that work once', async ($, on) => {
+  const m = await mapped($, on, { ...TAILNET, far: 'now' }, OVER_SSH)
+  expect(m.text).toBe(`This project is online on server.
+The page lists the projects on that machine only.
+
+On your own computer, over SSH:
+${once(FAR)}
+
+On any device in your tailnet:
+${once(SHARED)}
+
+Use one of these links: together they work once, and for 10 minutes.
+It signs in whoever opens it first.
+For another, run /concepts map.`)
+  // Each time the command is run there is one more, and at no other time.
+  expect(m.w.asked).toBe(1)
+  await m.print(up(TAILNET))
+  await m.ui.press({ key: 'graph' })
+  await m.ui.press({ key: 'map' })
+  await m.settle()
+  expect(m.w.asked).toBe(1)
+  m.w.once = 'f'.repeat(32)
+  expect(await said($, m, 'map', TAILNET, 'bridge')).toContain(`\n${SHARED}#once=${'f'.repeat(32)}\n`)
+  expect(m.w.asked).toBe(2)
+  // The pane has the lasting link still, and nothing of a code.
+  expect(await m.copied('link-tailnet')).toBe(signedIn(SHARED))
+  expect((await m.all()).join()).not.toContain('once=')
+  await m.ui.unmount()
+})
+
+test('the key is in nothing that a command answers', async ($, on) => {
+  const m = await mapped($, on, { far: 'now', relay: RELAY, ...TAILNET }, OVER_SSH)
+  const texts = [m.text]
+  for (const args of ['map', 'map trust x', 'map trust', 'map trust computer.example.ts.net:8748', 'map', 'map reset']) texts.push(await said($, m, args, { far: 'now', relay: RELAY, ...TAILNET }))
+  m.w.once = ''
+  texts.push(await said($, m, 'map', TAILNET))
+  for (const args of ['map service', 'help']) texts.push((await $.command.run(run(args))).text ?? '')
+  expect(texts).toHaveLength(10)
+  for (const text of texts) {
+    expect(text).not.toContain(KEY)
+    expect(text).not.toContain('key=')
+  }
+  await m.ui.unmount()
+})
+
+test('a computer in between gets a link in the chat once the person has typed its name', async ($, on) => {
+  const at = { relay: RELAY, relayUse: 'now' }
+  const m = await mapped($, on, at, OVER_SSH)
+  // A name that isn't confirmed gets no link, and with nothing else to open no code is made.
+  const asks = `A device came in through computer.example.ts.net:8748 and isn't signed in.
+Only if that is your own computer, run this to get a link for it:
+/concepts map trust computer.example.ts.net:8748`
+  expect(m.text).toBe(`This project is online on server.
+The page lists the projects on that machine only.
+
+${asks}
+
+The other ways to the page are in the Concepts pane.`)
+  for (const name of ['', ' other.example.ts.net:8748', ' computer.example.ts.net', ' computer.example.ts.net:8749', ' x.computer.example.ts.net:8748']) {
+    expect(await said($, m, `map trust${name}`, at)).toBe(`That is not the name seen now.\n\n${asks}`)
+  }
+  expect(m.w.asked).toBe(0)
+  expect(await m.has('mine')).toBe(true)
+  // Another one came in since the name was shown.
+  const other = 'https://other.example.ts.net/'
+  expect(await said($, m, 'map trust computer.example.ts.net:8748', { ...at, relay: other })).toContain('/concepts map trust other.example.ts.net')
+  expect([m.w.asked, await m.has('mine')]).toEqual([0, true])
+
+  const link = `In your tailnet, through your own computer:\n${once(RELAY)}\n`
+  expect(await said($, m, 'map trust computer.example.ts.net:8748', at)).toBe(`computer.example.ts.net:8748 counts as your own computer for as long as this session is open.
+
+${link}
+This link works once, and for 10 minutes.
+It signs in whoever opens it first.
+For another, run /concepts map.`)
+  expect([m.w.asked, await m.has('mine'), await m.copied('link-relay')]).toEqual([1, false, signedIn(RELAY)])
+  expect(await said($, m, 'map', at)).toContain(link)
+  // Said twice, or in full as a browser shows it, it is the same name.
+  expect(await said($, m, `map trust ${RELAY}`, at)).toContain(link)
+  expect(await said($, m, 'map trust other.example.ts.net', at)).toContain('computer.example.ts.net:8748 counts as your own computer already.')
+  // It holds for this name alone.
+  const next = await said($, m, 'map', { ...at, relay: other })
+  expect(next).toContain('/concepts map trust other.example.ts.net')
+  expect(next).not.toContain('once=')
+  await m.ui.unmount()
+})
+
+test('with no computer in between, or no map, a name is answered plainly', async ($, on) => {
+  const m = await mapped($, on, {}, OVER_SSH)
+  expect(await said($, m, 'map trust computer.example.ts.net:8748')).toContain('No device has come in through another computer yet.')
+  const ran = $.command.run(run('map trust computer.example.ts.net:8748'))
+  await m.settle()
+  await m.print({ address: null, note: 'Another version is there.' })
+  expect((await ran).text).toContain('Another version is there.')
+  expect(m.w.asked).toBe(1)
+  // Any other words after it are a concept's title.
+  await $.command.run(run('map trust in maps'))
+  await m.settle()
+  expect(Object.keys(m.nodes())).toContain('map-trust-in-maps')
+  await m.ui.unmount()
+})
+
+test('a hub that is too old for a code gives plain addresses, and the chat says what to do', async ($, on) => {
+  const m = await mapped($, on, { ...TAILNET, service: 'other' }, OVER_SSH, '')
+  expect(m.text).toContain(`On any device in your tailnet:\n${SHARED}\n\nThe map's service is of an older version`)
+  expect(m.text).toContain('\n/concepts map service gives the command')
+  expect(m.text).toContain('the link is in the Concepts pane.')
+  const text = await said($, m, 'map', TAILNET)
+  expect(text).toContain(`${SHARED}\n\nAn older session serves the page`)
+  expect(text).toContain('Restart the sessions')
+  // Something that is no code goes into no link.
+  for (const odd of ['short', 'Z'.repeat(32), `${CODE}\n${CODE}`, `${CODE}&x`]) {
+    m.w.once = odd
+    expect(await said($, m, 'map', TAILNET)).toBe(text)
+  }
+  m.w.once = ''
+  // The name of a computer in between can be confirmed all the same.
+  expect(await said($, m, 'map trust computer.example.ts.net:8748', { relay: RELAY })).toContain(`through your own computer:\n${RELAY}\n\nAn older session`)
+  await m.ui.unmount()
+})
+
+test('a hub that says nothing of a code is not waited for longer than 2 seconds', async ($, on) => {
+  const m = await mapped($, on, TAILNET, OVER_SSH)
+  m.w.once = undefined
+  const ran = $.command.run(run('map'))
+  let text = ''
+  void ran.then(got => { text = got.text ?? '' })
+  await m.settle()
+  await m.print(up(TAILNET))
+  expect([m.w.asked, text]).toEqual([2, ''])
+  await m.pass(2000)
+  expect(text).toContain(`${SHARED}\n\nNo sign-in link could be made just now.`)
+  // One that comes late is nobody's.
+  await m.print({ once: 'e'.repeat(32) })
+  m.w.once = CODE
+  expect(await said($, m, 'map', TAILNET)).toContain(once(SHARED))
+  await m.ui.unmount()
+})
+
+test('only the person gets a link, or can say whose computer it is', async ($, on) => {
+  const at = { ...TAILNET, relay: RELAY }
+  const m = await mapped($, on, at, OVER_SSH)
+  expect(m.w.asked).toBe(1)
+  for (const kind of ['plugin', 'peer', 'channel', 'scheduled-trigger']) {
+    const text = await said($, m, 'map', at, kind)
+    expect(text).toContain(`${SHARED}\n\nFor a link that signs a browser in, run /concepts map yourself.`)
+    expect((await $.command.run(run('map trust computer.example.ts.net:8748', kind))).text).toContain('Only you can say')
+  }
+  expect([m.w.asked, await m.has('mine')]).toEqual([1, true])
   await m.ui.unmount()
 })
 

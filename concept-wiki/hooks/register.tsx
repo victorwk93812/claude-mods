@@ -42,7 +42,10 @@ const map = atom(
   { shape: 'map-6' },
 )
 
-const HELP = 'Use /concepts, /concepts <term>, /concepts this (what you highlighted), map, map reset, map service, review or brief.'
+const HELP = 'Use /concepts, /concepts <term>, /concepts this (what you highlighted), map, map trust <name>, map reset, map service, review or brief.'
+// Where the person's own commands come from: this terminal, a phone, another app, or a place
+// that the engine can't name. The others are plugins, other sessions, and what they relay.
+const OWN = ['composer', 'bridge', 'sdk', 'unclassified']
 
 const LINKING = ['iTerm.app', 'WezTerm', 'ghostty', 'vscode', 'Hyper', 'zed']
 const flat = (text: string) => text.replace(/\s+/g, ' ')
@@ -165,9 +168,11 @@ export const register: Register = (on, options) => {
       return { text: `Opened "${title}".`, isTextDisplayOnly: true }
     }
     if (args === 'map service') return { text: act.serviceHelp(io), isTextDisplayOnly: true }
-    if (args === 'map' || args === 'map reset') {
-      return { text: await (args === 'map' ? act.showMap(io) : act.resetMap(io)), isTextDisplayOnly: true }
-    }
+    if (args === 'map reset') return { text: await act.resetMap(io), isTextDisplayOnly: true }
+    const isPerson = OWN.includes(e.origin.kind)
+    if (args === 'map') return { text: await act.tellMap(io, isPerson), isTextDisplayOnly: true }
+    const trust = /^map trust(?:\s+(\S+))?$/.exec(args)
+    if (trust) return { text: await act.trustNamed(io, trust[1] ?? '', isPerson), isTextDisplayOnly: true }
     if (args === 'review') act.later(io, () => act.startReview(io))
     else if (args === 'brief') await act.showBrief(io)
     else if (args) await act.openConcept(io, { title: args })
