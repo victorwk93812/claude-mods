@@ -48,6 +48,8 @@ Panes are drawn in the terminal, not on claude.ai or a phone, so questions you s
 
 ## The browser map
 
+The map needs [Node](https://nodejs.org) as `node` on your `PATH`, on the machine where Claude Code runs. Claude Code doesn't bring one along. Version 24 passes all checks, and version 18 is too old. Without Node, the rest of the mod works as usual.
+
 Run `/concepts map` in a project. It answers in the chat with a sign-in link for each way to the page that works. Open one of them, and bookmark the page: the address is the same for all your projects, and from one session to the next. The browser stays signed in, so the address alone is enough from then on.
 
 Each browser has to be signed in once at each address. There are two kinds of link for that:
