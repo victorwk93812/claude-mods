@@ -16,7 +16,7 @@ In a Claude Code terminal session:
 - `/concepts this` uses the text you highlighted
 - `/concepts review` asks a short recall question about concepts that are due
 - `/concepts brief` writes a talk-through of the project
-- `/concepts map` puts the project on a page for your browser, with a zoomable map (needs Node); `/concepts map reset` signs every browser out
+- `/concepts map` puts the project on a page for your browser, with a zoomable map (needs Node), and gives a link that signs a browser in once; `/concepts map reset` signs every browser out
 - `/concepts map service` gives the command that keeps that page up when no session is open
 
 The Concepts pane has four views, named in its top line: **Concepts**, **Map**, **Review** and **Brief**. Click a name, or move with Tab and press Enter.
@@ -43,14 +43,19 @@ In a **chat**, the top line is the way back: click any concept in it. Type a que
 
 Highlighting and hover details need the fullscreen terminal view. Answers, summaries and concept detection use your normal Claude usage.
 
-Panes are drawn in the terminal, not on claude.ai or a phone, so questions you send from there stay in the main chat. The browser map works there, in a tab of its own.
+Panes are drawn in the terminal, not on claude.ai or a phone, so questions you send from there stay in the main chat. The browser map works there, in a tab of its own: send `/concepts map` in the chat, and open the link it answers with.
 
 ## The browser map
 
-Run `/concepts map` in a project, or open **Map** in the Concepts pane. For each way to the page it then shows:
+Run `/concepts map` in a project. It answers in the chat with a sign-in link for each way to the page that works. Open one of them, and bookmark the page: the address is the same for all your projects, and from one session to the next. The browser stays signed in, so the address alone is enough from then on.
 
-- **An address to bookmark.** It is the same for all your projects, and from one session to the next.
-- **Copy sign-in link**, for that address with a key in it. Open the link once in each browser you use. The key stays in that browser, and the address alone is enough from then on.
+Each browser has to be signed in once at each address. There are two kinds of link for that:
+
+| | In the chat | In the Concepts pane, under **Map** |
+| --- | --- | --- |
+| What it is | a link that works once | **Copy sign-in link**, or a QR code |
+| How long it works | 10 minutes at most. It ends sooner when it is used, when four newer ones are made, with `/concepts map reset`, or when the session or service that serves the page stops | until `/concepts map reset` |
+| For another browser | run `/concepts map` again | use the same link |
 
 The page opens on the list of your projects. Each shows whether it is online or offline, how many concepts it has, and how many are due or still unclear. A project is added when a session puts it on the page. With no concepts yet, it is listed only while that session is open: open it there and press **New concept** to make the first. Once it has one, it stays.
 
@@ -107,7 +112,7 @@ a phone in your tailnet
 ```
 
 - **Numbers.** 4747 is a machine's own map. Give each server you reach over SSH the next free number on your computer, and in the tailnet the same last digits with 87 in front.
-- **Signing in.** Every address is signed in once by itself, in each browser, with the link from the machine that its projects are on.
+- **Signing in.** Every address is signed in once by itself, in each browser, with a link from the machine that its projects are on.
 - **What works now.** The map in the Concepts pane shows the ways to the page of that machine, which of them work, and the commands for the others. Once one leads there from elsewhere, the others are a line each: **How** opens the commands, and closes them again.
 
 ### With Tailscale
@@ -154,7 +159,12 @@ A line from before version 0.3.0 ends in `127.0.0.1:4747`. Change that to the so
 
 ### On a phone
 
-**For a machine in your tailnet**, install the Tailscale app on the phone and sign in to the same tailnet. In the Concepts pane press **Show QR code**, and scan it with the phone's camera. It holds the key, so hide it afterwards. Then use **Add to Home screen** in the phone's browser.
+**For a machine in your tailnet**, install the Tailscale app on the phone and sign in to the same tailnet. Then sign the phone in, in one of two ways:
+
+- **From the chat**, when you use the session on your phone: send `/concepts map`, and tap the link for your tailnet. It signs in the browser that it opens in. If your app shows pages in a window of its own, copy the link into your usual browser instead.
+- **From the terminal**: press **Show QR code** in the Concepts pane, and scan it with the phone's camera. It holds the key, so hide it afterwards.
+
+Then use **Add to Home screen** in the phone's browser.
 
 **For a server outside the tailnet**, go through your own computer, with that in the tailnet and connected to the server as above. Run this on your own computer once:
 
@@ -162,7 +172,12 @@ A line from before version 0.3.0 ends in `127.0.0.1:4747`. Change that to the so
 sudo tailscale serve --bg --https=8748 http://127.0.0.1:4748
 ```
 
-It prints an address like `https://computer.example.ts.net:8748/`. Open that on the phone. The Concepts pane on the server then shows the name: check that it is your own computer, and press **Show QR code** to sign the phone in. For a second server do the same with 8749 and 4749. It works only while your computer is on and connected to the server. To undo it, run `sudo tailscale serve --https=8748 off`.
+It prints an address like `https://computer.example.ts.net:8748/`. Open that on the phone: it says that this browser isn't signed in, and the map on the server now knows the name. Check that it is your own computer's, as the link gives access to whoever has that name:
+
+- **From the chat**: `/concepts map` names it, with the command that says it is yours, such as `/concepts map trust computer.example.ts.net:8748`. That answers with a link for the phone. It takes only the name that is seen at that moment, and counts for as long as the session is open.
+- **From the terminal**: press **It's my computer** in the Concepts pane, and then **Show QR code**.
+
+For a second server do the same with 8749 and 4749. It works only while your computer is on and connected to the server. To undo it, run `sudo tailscale serve --https=8748 off`.
 
 **Without Tailscale**, an SSH app that can forward a port to a socket should do, such as OpenSSH in Termux on Android with the same lines in its config. The address is then `http://127.0.0.1:4748/` on the phone. This one has not been tried.
 
@@ -174,6 +189,7 @@ One of your open sessions serves the page, and the others join it. When that one
 - If a session closes while it is answering, the page says so.
 - If another program has the port, the page gets another port for the time being, and the pane says so. SSH works as before.
 - A session that still runs version 0.3.0 shows only its own project. `/concepts map` in a newer session takes the address from it.
+- While a session or service of a version before 0.5.1 serves the page, the chat gives the address without a sign-in link, and says what to restart or run again. The link in the Concepts pane works as before.
 
 ### Keeping the page up
 
@@ -192,9 +208,11 @@ On a machine you share with others you don't need the service: reach the page ov
 
 Anyone who has the key and can reach the address can read the concepts of all your projects, and ask questions on your Claude usage where one is online. Without the key, the page shows nothing of yours. If a sign-in link may have got out, run `/concepts map reset`: it makes a new key, and every browser has to sign in again.
 
+The link in the Concepts pane holds that key. The one in the chat doesn't, as what is in a chat is kept elsewhere too while Remote Control is on. It holds a code instead, which the page swaps for the key. Whoever opens it first within its 10 minutes, and can reach the address, gets the lasting key. After that the link is worth nothing, wherever it is still written. So if a link that you never opened doesn't work any more before its time, somebody else may have used it: run `/concepts map reset`.
+
 On a machine you share, reach the map over SSH with the socket. Another user can't put a page of their own in its place. They can do that at the port while neither a session of yours nor the service is running, and a signed-in browser would then give them the key, so don't use the port there, with Tailscale or without. The machine's administrators can read everything either way.
 
-The page answers only to names it knows: `127.0.0.1` and `localhost`, those of its Tailscale routes and, by the socket, any machine's name in a tailnet, as your own computer may pass it on there. Such a name gets no sign-in link in the pane until the key has come in with it, or you have said that it is yours.
+The page answers only to names it knows: `127.0.0.1` and `localhost`, those of its Tailscale routes and, by the socket, any machine's name in a tailnet, as your own computer may pass it on there. Such a name gets no sign-in link, in the pane or the chat, until the key has come in with it, or you have said that it is yours.
 
 ## Settings
 
